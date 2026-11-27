@@ -16,13 +16,13 @@ export interface Provider {
 export function getProviders(): Provider[] {
   const providers: Provider[] = [];
 
-  if (process.env.ANTHROPIC_API_KEY) {
-    const modelId = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
-    providers.push({ id: "claude", label: PROVIDER_LABELS.claude, modelId, model: createAnthropic()(modelId) });
-  } else if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
-    // Claude subscription through the Claude Code CLI; meant for a single user's own use.
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+    // Claude subscription through the Claude Code CLI (wins over ANTHROPIC_API_KEY); for a single user's own use.
     const modelId = process.env.CLAUDE_CODE_MODEL || "sonnet";
     providers.push({ id: "claude", label: PROVIDER_LABELS.claude, modelId, model: null });
+  } else if (process.env.ANTHROPIC_API_KEY) {
+    const modelId = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
+    providers.push({ id: "claude", label: PROVIDER_LABELS.claude, modelId, model: createAnthropic()(modelId) });
   }
   if (process.env.OPENAI_API_KEY) {
     const modelId = process.env.OPENAI_MODEL || "gpt-5.5";
