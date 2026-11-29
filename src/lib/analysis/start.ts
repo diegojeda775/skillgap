@@ -37,6 +37,11 @@ export async function startAnalysis(
   });
 
   // The page showing it polls until the run finishes.
-  after(() => run(analysis.id));
+  try {
+    after(() => run(analysis.id));
+  } catch {
+    // Outside a request (the daily job search): just start it; the server keeps running.
+    void run(analysis.id).catch((error) => console.error(`Analysis ${analysis.id} failed`, error));
+  }
   return analysis.id;
 }

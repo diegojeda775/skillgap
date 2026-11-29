@@ -19,6 +19,10 @@ model User {
   jobs         Job[]
   tailorRuns   TailorRun[]
   coverLetters CoverLetter[]
+  preferences  JobPreferences?
+  companies    WatchedCompany[]
+  foundJobs    FoundJob[]
+  searchRuns   SearchRun[]
 }
 
 /// One resume version, e.g. "Frontend" or "IT Support". `skills` is the editable
@@ -137,6 +141,7 @@ enum PipelineStep {
   COMPARE
   WRITE
   COVER_LETTER
+  FIT
 }
 
 /// One AI call, kept for debugging, cost tracking and provider quality comparison.
@@ -162,6 +167,7 @@ model ProviderRun {
 // --- Job tracker ---
 
 enum JobStage {
+  FOUND
   SAVED
   OUTREACH
   APPLIED
@@ -208,6 +214,7 @@ model Job {
   events       JobEvent[]
   tailorRuns   TailorRun[]
   coverLetters CoverLetter[]
+  foundJobs    FoundJob[]
 
   @@index([userId, stage, position])
 }
@@ -308,4 +315,119 @@ model CoverLetter {
 
   @@index([jobId, createdAt])
   @@index([userId, createdAt])
+}
+
+// --- Job search ---
+
+/// What jobs to look for. One per user; edited on the Profile and Find pages.
+model JobPreferences {
+  id               String    @id @default(cuid())
+  userId           String    @unique
+  experienceYears  Int       @default(0)
+  /// Target areas: [{ name: "IT support", titles: ["IT Support Technician", ...] }, ...]
+  areas            Json      @default("[]")
+  /// Skip ads asking for more years than this.
+  maxYearsRequired Int?
+  remote           Boolean   @default(true)
+  onsite           Boolean   @default(false)
+  city             String?
+  radiusMiles      Int?
+  minSalary        Int?
+  excludeWords     String[]  @default([])
+  /// Found jobs with a fit score at or above this go straight into the tracker.
+  autoAddScore     Int       @default(75)
+  /// Run the search once a day on its own.
+  autoSearch       Boolean   @default(true)
+  lastRunAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum JobSource {
+  JSEARCH
+  GREENHOUSE
+  LEVER
+  ASHBY
+}
+
+/// A company whose public job board is checked on every search.
+model WatchedCompany {
+  id         String    @id @default(cuid())
+  userId     String
+  name       String
+  source     JobSource
+  boardToken String
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, source, boardToken])
+}
+
+enum FoundJobStatus {
+  NEW
+  ADDED
+  DISMISSED
+}
+
+/// A job ad found by a search. Dismissed ones are kept so they don't come back.
+model FoundJob {
+  id            String         @id @default(cuid())
+  userId        String
+  /// The preference area whose titles matched it.
+  area          String?
+  source        JobSource
+  externalId    String
+  title         String
+  company       String?
+  location      String?
+  isRemote      Boolean        @default(false)
+  url           String?
+  description   String         @db.Text
+  postedAt      DateTime?
+  salary        String?
+  yearsRequired Int?
+  fitScore      Int?
+  fitReason     String?
+  status        FoundJobStatus @default(NEW)
+  /// The tracker job made from it.
+  jobId         String?
+  createdAt     DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job  Job? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, source, externalId])
+  @@index([userId, status, createdAt])
+}
+
+enum SearchRunStatus {
+  RUNNING
+  COMPLETE
+  FAILED
+}
+
+/// One run of the job search, manual or daily.
+model SearchRun {
+  id         String          @id @default(cuid())
+  userId     String
+  status     SearchRunStatus @default(RUNNING)
+  /// Ads returned by the sources, ads left after filtering, scored by the AI, added to the tracker.
+  fetched    Int             @default(0)
+  kept       Int             @default(0)
+  scored     Int             @default(0)
+  added      Int             @default(0)
+  /// JSearch requests made; counts toward the monthly budget.
+  apiCalls   Int             @default(0)
+  /// Problems that didn't stop the run, such as one source failing.
+  warnings   String[]        @default([])
+  error      String?
+  startedAt  DateTime        @default(now())
+  finishedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startedAt])
 }

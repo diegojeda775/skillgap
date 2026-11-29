@@ -137,7 +137,7 @@ function safeParse(json: string): unknown {
   }
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
+export async function fetchJson<T>(url: string): Promise<T> {
   return JSON.parse(await fetchText(url, "application/json", MAX_API_BYTES)) as T;
 }
 

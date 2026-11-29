@@ -22,6 +22,7 @@ export default async function JobsPage() {
         stageChangedAt: true,
         resume: { select: { sourceResumeId: true } },
         matchScore: true,
+        foundJobs: { select: { fitScore: true }, take: 1 },
       },
     }),
     db.resume.count({ where: { userId: user.id, isMaster: true } }),
@@ -44,6 +45,7 @@ export default async function JobsPage() {
     // Only a resume made for this job is worth showing on its card.
     resumeLabel: job.resume?.sourceResumeId ? "Tailored resume" : null,
     match: job.matchScore === null ? null : { score: job.matchScore },
+    fit: job.foundJobs[0]?.fitScore ?? null,
   }));
 
   return (

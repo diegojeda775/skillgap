@@ -13,6 +13,13 @@ export interface StageInfo {
 // before a resume lands in the applicant tracking system.
 export const STAGES: StageInfo[] = [
   {
+    id: "FOUND",
+    label: "Found",
+    hint: "Good fits from your job search",
+    dot: "bg-teal-500",
+    badge: "bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-300",
+  },
+  {
     id: "SAVED",
     label: "Saved",
     hint: "Jobs worth a closer look",

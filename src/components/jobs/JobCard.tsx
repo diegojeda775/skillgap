@@ -49,8 +49,13 @@ export function JobCard({ job, overlay }: { job: JobCardData; overlay?: boolean 
         </div>
       </div>
 
-      {(job.location || job.resumeLabel || job.match || job.outcome) && (
+      {(job.location || job.resumeLabel || job.match || job.outcome || (job.stage === "FOUND" && job.fit !== null)) && (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+          {job.stage === "FOUND" && job.fit !== null && (
+            <span className="rounded-full bg-teal-50 px-2 py-0.5 font-medium tabular-nums text-teal-800 ring-1 ring-inset ring-teal-200 dark:bg-teal-950 dark:text-teal-300 dark:ring-teal-900" title="Fit score from your job search">
+              Fit {job.fit}
+            </span>
+          )}
           {job.match && <MatchPill score={job.match.score} />}
           {job.outcome && (
             <span className={`rounded-full px-2 py-0.5 font-medium ${OUTCOME_BY_ID[job.outcome].badge}`}>

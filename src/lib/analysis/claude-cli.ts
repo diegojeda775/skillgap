@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 
 /**
@@ -27,7 +29,7 @@ export async function claudeCli<T>(
     "--no-session-persistence",
   ];
 
-  const stdout = await run(process.env.CLAUDE_CLI_PATH || "claude", args, prompt, signal);
+  const stdout = await run(cliPath(), args, prompt, signal);
 
   let result: Record<string, unknown>;
   try {
@@ -45,6 +47,13 @@ export async function claudeCli<T>(
     inputTokens: usage.input_tokens != null ? usage.input_tokens + (usage.cache_read_input_tokens ?? 0) : null,
     outputTokens: usage.output_tokens ?? null,
   };
+}
+
+/** CLAUDE_CLI_PATH, else the native installer's location, else whatever `claude` is on PATH. */
+function cliPath() {
+  if (process.env.CLAUDE_CLI_PATH) return process.env.CLAUDE_CLI_PATH;
+  const installed = join(homedir(), ".local", "bin", "claude");
+  return existsSync(installed) ? installed : "claude";
 }
 
 function run(cmd: string, args: string[], input: string, signal: AbortSignal) {

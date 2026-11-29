@@ -4,10 +4,12 @@ import { setMasterResume } from "@/app/tailor/actions";
 import { DownloadMenu } from "@/components/resumes/DownloadMenu";
 import { ReplaceFileForm } from "@/components/resumes/ResumeForms";
 import { UploadResumeForm } from "@/components/resumes/UploadResumeForm";
+import { PreferencesForm } from "@/components/find/PreferencesForm";
 import { MasterNotesForm } from "@/components/tailor/TailorForms";
 import { card, secondaryButton } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { preferencesFormValues } from "@/lib/discover/values";
 import { DOCX_MIME } from "@/lib/ingest/resume";
 import { resumeLabel } from "@/lib/resume/label";
 
@@ -29,6 +31,7 @@ export default async function ProfilePage() {
       jobs: { select: { id: true, title: true, company: true }, take: 1 },
     },
   });
+  const prefs = await preferencesFormValues(user.id);
   const master = resumes.find((r) => r.isMaster);
   const tailored = resumes.filter((r) => r.sourceResumeId);
   const others = resumes.filter((r) => !r.isMaster && !r.sourceResumeId);
@@ -128,6 +131,21 @@ export default async function ProfilePage() {
           <MasterNotesForm resumeId={master.id} notes={master.notes} />
         </section>
       )}
+
+      <section className={card} id="job-preferences">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="font-medium">Job preferences</h2>
+            <p className="mb-4 mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+              What the job search looks for. {prefs.saved ? "" : "These are suggestions until you save them."}
+            </p>
+          </div>
+          <Link href="/find" className={`${secondaryButton} flex items-center gap-1.5`}>
+            Find jobs <ArrowRight className="size-3.5" aria-hidden />
+          </Link>
+        </div>
+        <PreferencesForm initial={prefs.values} />
+      </section>
 
       {tailored.length > 0 && (
         <section className={card}>

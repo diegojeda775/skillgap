@@ -7,13 +7,12 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { UserInputError } from "@/lib/errors";
 import { fetchJobAd } from "@/lib/ingest/job-url";
+import { createJobRecord, masterResumeId, MIN_AD_CHARS, POSITION_GAP, topPosition } from "@/lib/jobs/create";
 import { isOutcome, isStage } from "@/lib/jobs/stages";
 import { startJobAnalysis } from "@/lib/tailor/job-analysis";
 
 export type JobFormState = { error: string | null; ok?: boolean; jobId?: string };
 
-const POSITION_GAP = 1024;
-const MIN_AD_CHARS = 200;
 
 export async function createJob(_prev: JobFormState, formData: FormData): Promise<JobFormState> {
   const user = await requireUser();
@@ -38,31 +37,15 @@ export async function createJob(_prev: JobFormState, formData: FormData): Promis
   }
   if (!title) return { error: "Add the job title." };
 
-  const job = await db.job.create({
-    data: {
-      userId: user.id,
-      title,
-      company,
-      location: text(formData, "location"),
-      url,
-      description,
-      stage,
-      position: (await topPosition(user.id, stage)) - POSITION_GAP,
-      appliedAt: stage === "APPLIED" ? new Date() : null,
-      events: { create: { to: stage } },
-    },
+  const job = await createJobRecord({
+    userId: user.id,
+    title,
+    company,
+    location: text(formData, "location"),
+    url,
+    description,
+    stage,
   });
-
-  // Get the keywords and gaps right away, so they're ready when the job is opened.
-  const master = await masterResumeId(user.id);
-  if (master && description.length >= MIN_AD_CHARS) {
-    try {
-      await startJobAnalysis(job, master);
-    } catch (error) {
-      // Over the daily limit: the job page offers to analyze later.
-      if (!(error instanceof UserInputError)) throw error;
-    }
-  }
 
   revalidatePath("/jobs");
   return { error: null, ok: true, jobId: job.id };
@@ -188,18 +171,4 @@ export async function analyzeJob(jobId: string): Promise<JobFormState> {
 function text(formData: FormData, key: string): string | null {
   const value = formData.get(key);
   return typeof value === "string" && value.trim() ? value.trim() : null;
-}
-
-async function masterResumeId(userId: string) {
-  const master = await db.resume.findFirst({ where: { userId, isMaster: true }, select: { id: true } });
-  return master?.id ?? null;
-}
-
-async function topPosition(userId: string, stage: JobStage) {
-  const first = await db.job.findFirst({
-    where: { userId, stage },
-    orderBy: { position: "asc" },
-    select: { position: true },
-  });
-  return first?.position ?? POSITION_GAP;
 }

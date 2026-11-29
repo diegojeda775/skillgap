@@ -1,11 +1,12 @@
 "use client";
 
-import { History, KanbanSquare, UserRound } from "lucide-react";
+import { History, KanbanSquare, Search, UserRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
-  { href: "/jobs", label: "Jobs", icon: KanbanSquare, also: [] as string[] },
+  { href: "/find", label: "Find jobs", icon: Search, also: [] as string[] },
+  { href: "/jobs", label: "Tracker", icon: KanbanSquare, also: [] as string[] },
   { href: "/profile", label: "Profile", icon: UserRound, also: ["/resumes"] },
   { href: "/analyses", label: "History", icon: History, also: ["/analyze"] },
 ];

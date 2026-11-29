@@ -89,7 +89,7 @@ export default async function JobPage({ params, searchParams }: PageProps<"/jobs
   return (
     <div className="space-y-6 pb-24">
       <Link href="/jobs" className="inline-flex items-center gap-1 text-sm text-neutral-500 hover:text-neutral-900 dark:hover:text-white">
-        <ArrowLeft className="size-4" aria-hidden /> Board
+        <ArrowLeft className="size-4" aria-hidden /> Tracker
       </Link>
 
       <div className="flex flex-wrap items-start gap-4">

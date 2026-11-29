@@ -14,14 +14,14 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { ArrowRight, FileUp, Plus } from "lucide-react";
+import { ArrowRight, FileUp, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useId, useRef, useState, useTransition } from "react";
 import { moveJob, setOutcome } from "@/app/jobs/actions";
 import type { JobOutcome, JobStage } from "@/generated/prisma/enums";
 import { dueState } from "@/lib/jobs/dates";
 import { isStage, OUTCOMES, STAGES } from "@/lib/jobs/stages";
-import { primaryButton } from "../ui";
+import { primaryButton, secondaryButton } from "../ui";
 import { AddJobDialog } from "./AddJobDialog";
 import { Dialog } from "../Dialog";
 import { JobCard, SortableJobCard } from "./JobCard";
@@ -39,6 +39,8 @@ export interface JobCardData {
   stageChangedAt: string;
   resumeLabel: string | null;
   match: { score: number } | null;
+  /** Fit score from the job search, shown while the job is in the Found column. */
+  fit: number | null;
 }
 
 type Columns = Record<JobStage, JobCardData[]>;
@@ -159,7 +161,7 @@ export function JobBoard({ jobs, hasMaster, stats }: Props) {
     startTransition(() => setOutcome(id, outcome));
   }
 
-  const active = jobs.filter((j) => j.stage !== "CLOSED").length;
+  const active = jobs.filter((j) => j.stage !== "CLOSED" && j.stage !== "FOUND").length;
   const due = jobs.filter((j) => j.stage !== "CLOSED" && j.nextActionAt && dueState(j.nextActionAt) !== "upcoming").length;
   const interviewRate = stats.applied ? Math.round((100 * stats.interviews) / stats.applied) : null;
 
@@ -167,14 +169,19 @@ export function JobBoard({ jobs, hasMaster, stats }: Props) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Job search</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Tracker</h1>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
             Add a job to get its keywords and gaps, then create a resume tailored to it.
           </p>
         </div>
-        <button className={`${primaryButton} flex items-center gap-1.5`} onClick={() => setAddToStage("SAVED")}>
-          <Plus className="size-4" aria-hidden /> Add job
-        </button>
+        <div className="flex gap-2">
+          <Link href="/find" className={`${secondaryButton} flex items-center gap-1.5`}>
+            <Search className="size-4" aria-hidden /> Find jobs
+          </Link>
+          <button className={`${primaryButton} flex items-center gap-1.5`} onClick={() => setAddToStage("SAVED")}>
+            <Plus className="size-4" aria-hidden /> Add job
+          </button>
+        </div>
       </div>
 
       {!hasMaster && (
@@ -221,7 +228,7 @@ export function JobBoard({ jobs, hasMaster, stats }: Props) {
           setActiveId(null);
         }}
       >
-        {/* On large screens the board breaks out of the page width so all six columns fit. */}
+        {/* On large screens the board breaks out of the page width so all columns fit. */}
         <div className="-mx-4 flex snap-x scroll-px-4 gap-4 overflow-x-auto px-4 pb-4 lg:mx-[calc(50%-50vw)] lg:scroll-px-8 lg:px-8">
           {STAGES.map((stage) => (
             <Column key={stage.id} stage={stage} jobs={columns[stage.id]} onAdd={() => setAddToStage(stage.id)} />
@@ -291,9 +298,14 @@ function Column({ stage, jobs, onAdd }: { stage: (typeof STAGES)[number]; jobs: 
           {jobs.map((job) => (
             <SortableJobCard key={job.id} job={job} />
           ))}
-          {jobs.length === 0 && (
-            <p className="m-auto px-4 py-6 text-center text-xs text-neutral-400">Drop a job here</p>
-          )}
+          {jobs.length === 0 &&
+            (stage.id === "FOUND" ? (
+              <Link href="/find" className="m-auto px-4 py-6 text-center text-xs text-neutral-500 hover:underline">
+                Set up a job search to fill this column
+              </Link>
+            ) : (
+              <p className="m-auto px-4 py-6 text-center text-xs text-neutral-400">Drop a job here</p>
+            ))}
         </div>
       </SortableContext>
     </section>
