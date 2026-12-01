@@ -110,7 +110,7 @@ export function PreferencesForm({ initial, onSaved, submitLabel = "Save preferen
       </Field>
 
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" name="autoSearch" defaultChecked={initial.autoSearch} /> Search once a day automatically
+        <input type="checkbox" name="autoSearch" defaultChecked={initial.autoSearch} /> Search twice a day automatically
       </label>
 
       {state.error && (

@@ -76,7 +76,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
                 {values.minSalary ? ` · $${Math.round(values.minSalary / 1000)}k+` : ""}
               </p>
               <p className="text-xs text-neutral-500">
-                Auto-adds fits of {values.autoAddScore}+ · {values.autoSearch ? "searches daily" : "daily search off"}
+                Auto-adds fits of {values.autoAddScore}+ · {values.autoSearch ? "searches twice a day" : "auto search off"}
                 {hasKey && ` · ${Math.max(0, jsearchMonthlyLimit() - used)} board searches left this month`}
               </p>
               <RunStatus running={Boolean(running)} lastRun={lastRun} />

@@ -40,7 +40,7 @@ export async function startAnalysis(
   try {
     after(() => run(analysis.id));
   } catch {
-    // Outside a request (the daily job search): just start it; the server keeps running.
+    // Outside a request (the scheduled job search): just start it; the server keeps running.
     void run(analysis.id).catch((error) => console.error(`Analysis ${analysis.id} failed`, error));
   }
   return analysis.id;

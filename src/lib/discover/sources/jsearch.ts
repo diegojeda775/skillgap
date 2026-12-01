@@ -12,7 +12,7 @@ export interface JSearchQuery {
 
 /**
  * One query per area and location mode; an area's titles are OR-ed into a single query
- * so a daily run costs only a few of the monthly searches.
+ * so a scheduled run costs only a few of the monthly searches.
  */
 export function jsearchQueries(prefs: Preferences): JSearchQuery[] {
   const queries: JSearchQuery[] = [];
