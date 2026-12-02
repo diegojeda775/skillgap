@@ -5,7 +5,10 @@ import { createJobRecord } from "@/lib/jobs/create";
 import { resumeForAnalysis } from "@/lib/resume/skills";
 import { dropReason, jobKey, matchArea, parseYearsRequired } from "./filter";
 import { scoreAds } from "./score";
-import { boardJobs } from "./sources/boards";
+import { ApifyStop, apifyEnabled, apifyMaxResults, searchDice, searchWellfound } from "./sources/apify";
+import { boardFromUrl, boardJobs, isBoardSource } from "./sources/boards";
+import { searchGreenhouse } from "./sources/greenhouse";
+import { GREENHOUSE_BOARDS } from "./sources/greenhouse-boards";
 import { jsearchQueries, searchJSearch } from "./sources/jsearch";
 import { type Preferences, type RawAd, toPreferences } from "./types";
 
@@ -14,6 +17,8 @@ const MAX_SCORED = 40;
 /** Jobs a single run may put on the tracker. */
 const MAX_AUTO_ADD = 10;
 const STALE_RUN_MS = 30 * 60 * 1000;
+/** Failed fetches in a row before a learned board is no longer searched. */
+const MAX_BOARD_FAILURES = 3;
 
 export function jsearchMonthlyLimit() {
   return Number(process.env.JSEARCH_MONTHLY_LIMIT) || 180;
@@ -58,40 +63,6 @@ export async function runSearch(runId: string) {
     if (!prefs || !prefs.areas.length) throw new Error("Set your job preferences first: at least one area with job titles.");
     if (!prefs.remote && !(prefs.onsite && prefs.city)) throw new Error("Choose remote jobs, or on-site/hybrid near a city.");
 
-    // --- Fetch ---
-    const ads: RawAd[] = [];
-    const queries = jsearchQueries(prefs);
-    if (process.env.RAPIDAPI_KEY && queries.length) {
-      const left = jsearchMonthlyLimit() - (await jsearchUsedThisMonth(userId));
-      const allowed = queries.slice(0, Math.max(0, left));
-      if (allowed.length < queries.length) warnings.push("This month's JSearch searches are used up, so some searches were skipped.");
-      const firstRun = !prefs.lastRunAt;
-      for (const q of allowed) {
-        apiCalls++;
-        try {
-          ads.push(...(await searchJSearch(q, prefs, firstRun)));
-        } catch (error) {
-          warnings.push(message(error));
-          if (/rejected|limit/i.test(message(error))) break;
-        }
-      }
-    } else if (!process.env.RAPIDAPI_KEY) {
-      warnings.push("RAPIDAPI_KEY isn't set, so only your watched companies were searched.");
-    }
-
-    const companies = await db.watchedCompany.findMany({ where: { userId } });
-    const boards = await Promise.all(
-      companies.map((c) =>
-        (c.source === "JSEARCH" ? Promise.resolve([]) : boardJobs({ ...c, source: c.source })).catch((error) => {
-          warnings.push(`${c.name}: ${message(error)}`);
-          return [] as RawAd[];
-        }),
-      ),
-    );
-    ads.push(...boards.flat());
-    const fetched = ads.length;
-
-    // --- Dedupe and filter ---
     const [seenFound, seenJobs] = await Promise.all([
       db.foundJob.findMany({ where: { userId }, select: { source: true, externalId: true, title: true, company: true } }),
       db.job.findMany({ where: { userId }, select: { title: true, company: true, url: true } }),
@@ -100,6 +71,89 @@ export async function runSearch(runId: string) {
     const seenKeys = new Set([...seenFound, ...seenJobs].map((j) => jobKey(j.title, j.company)));
     const seenUrls = new Set(seenJobs.map((j) => j.url).filter(Boolean));
 
+    // --- Fetch ---
+    // Earlier searches that found something: picks whose turn it is, and whether this is the first.
+    const turn = await db.searchRun.count({ where: { userId, id: { not: runId }, status: "COMPLETE", fetched: { gt: 0 } } });
+    // Until every title has had a turn, look back a month: that title hasn't been searched yet.
+    const firstRun = turn < Math.max(...prefs.areas.map((a) => a.titles.length));
+    const picks = prefs.areas.map((a) => ({ area: a.name, title: a.titles[turn % a.titles.length] }));
+
+    const searchJSearchAll = async () => {
+      const found: RawAd[] = [];
+      const queries = jsearchQueries(prefs, turn);
+      if (!process.env.RAPIDAPI_KEY) {
+        warnings.push("RAPIDAPI_KEY isn't set, so JSearch was skipped.");
+        return found;
+      }
+      const left = jsearchMonthlyLimit() - (await jsearchUsedThisMonth(userId));
+      const allowed = queries.slice(0, Math.max(0, left));
+      if (allowed.length < queries.length) warnings.push("This month's JSearch searches are used up, so some searches were skipped.");
+      for (const q of allowed) {
+        apiCalls++;
+        try {
+          found.push(...(await searchJSearch(q, prefs, firstRun)));
+        } catch (error) {
+          warnings.push(message(error));
+          if (/rejected|limit/i.test(message(error))) break;
+        }
+      }
+      return found;
+    };
+
+    const companies = await db.watchedCompany.findMany({ where: { userId } });
+    const searchWatched = () =>
+      Promise.all(
+        companies.map((c) =>
+          (isBoardSource(c.source) ? boardJobs({ ...c, source: c.source }) : Promise.resolve([])).catch((error) => {
+            warnings.push(`${c.name}: ${message(error)}`);
+            return [] as RawAd[];
+          }),
+        ),
+      ).then((lists) => lists.flat());
+
+    // Greenhouse as a site: the built-in boards plus those learned from search results.
+    const learned = await db.jobBoard.findMany({ where: { source: "GREENHOUSE", failures: { lt: MAX_BOARD_FAILURES } } });
+    const watchedTokens = new Set(companies.filter((c) => c.source === "GREENHOUSE").map((c) => c.boardToken));
+    const greenhouseTokens = [...new Set([...GREENHOUSE_BOARDS, ...learned.map((b) => b.boardToken)])].filter((t) => !watchedTokens.has(t));
+    const searchGreenhouseSite = () =>
+      searchGreenhouse(greenhouseTokens, prefs, (ad) => seenIds.has(`GREENHOUSE:${ad.externalId}`) || seenKeys.has(jobKey(ad.title, ad.company))).catch((error) => {
+        warnings.push(`Greenhouse: ${message(error)}`);
+        return { ads: [], ok: [], failed: [] };
+      });
+
+    // Dice and Wellfound through Apify; each run is billed per job, so the cap is shared out.
+    let apifyStopped = false;
+    const apify = async (site: string, search: () => Promise<RawAd[]>) => {
+      if (apifyStopped) return [];
+      try {
+        return await search();
+      } catch (error) {
+        if (error instanceof ApifyStop) apifyStopped = true;
+        warnings.push(error instanceof ApifyStop ? error.message : `${site}: ${message(error)}`);
+        return [];
+      }
+    };
+    const searchDiceAll = async () => {
+      const found: RawAd[] = [];
+      const perTitle = Math.max(5, Math.ceil(apifyMaxResults() / picks.length));
+      // One at a time: the free plan has little memory for parallel runs.
+      for (const p of picks) found.push(...(await apify("Dice", () => searchDice(p.title, p.area, prefs, firstRun, perTitle))));
+      return found;
+    };
+    const searchWellfoundAll = () => apify("Wellfound", () => searchWellfound(picks, prefs, apifyMaxResults()));
+
+    const [jsearchAds, watchedAds, greenhouse, diceAds, wellfoundAds] = await Promise.all([
+      searchJSearchAll(),
+      searchWatched(),
+      searchGreenhouseSite(),
+      apifyEnabled() ? searchDiceAll() : [],
+      apifyEnabled() ? searchWellfoundAll() : [],
+    ]);
+    const ads = [...watchedAds, ...greenhouse.ads, ...jsearchAds, ...diceAds, ...wellfoundAds];
+    const fetched = ads.length;
+    await rememberBoards(jsearchAds, greenhouse.ok, greenhouse.failed);
+
+    // --- Dedupe and filter ---
     const fresh: RawAd[] = [];
     for (const ad of ads) {
       const id = `${ad.source}:${ad.externalId}`;
@@ -130,6 +184,7 @@ export async function runSearch(runId: string) {
               userId,
               area: ad.area,
               source: ad.source,
+              publisher: ad.publisher,
               externalId: ad.externalId,
               title: ad.title,
               company: ad.company,
@@ -214,6 +269,27 @@ export async function refilterNew(userId: string, prefs: Preferences) {
   );
   if (drop.length) await db.foundJob.deleteMany({ where: { id: { in: drop.map((f) => f.id) } } });
   return drop.length;
+}
+
+/**
+ * Learns Greenhouse boards from job links in search results, so later searches cover those
+ * companies too, and tracks learned boards that keep failing (closed or renamed).
+ */
+async function rememberBoards(searchAds: RawAd[], ok: string[], failed: string[]) {
+  try {
+    const tokens = new Set<string>();
+    for (const ad of searchAds) {
+      const board = ad.url ? boardFromUrl(ad.url) : null;
+      if (board?.source === "GREENHOUSE" && !GREENHOUSE_BOARDS.includes(board.boardToken)) tokens.add(board.boardToken);
+    }
+    if (tokens.size) {
+      await db.jobBoard.createMany({ data: [...tokens].map((boardToken) => ({ source: "GREENHOUSE" as const, boardToken })), skipDuplicates: true });
+    }
+    if (failed.length) await db.jobBoard.updateMany({ where: { source: "GREENHOUSE", boardToken: { in: failed } }, data: { failures: { increment: 1 } } });
+    if (ok.length) await db.jobBoard.updateMany({ where: { source: "GREENHOUSE", boardToken: { in: ok }, failures: { gt: 0 } }, data: { failures: 0 } });
+  } catch (error) {
+    console.error("Couldn't save learned job boards", error);
+  }
 }
 
 function message(error: unknown) {

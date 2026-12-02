@@ -23,8 +23,10 @@ export interface RawAd {
   yearsRequired: number | null;
   /** Found by the "near <city>" search, so it's already within the radius. */
   nearby: boolean;
-  /** The preference area whose search found it (JSearch) or whose titles it matched (boards). */
+  /** The preference area whose search found it (search sources) or whose titles it matched (boards). */
   area: string | null;
+  /** The site a JSearch ad was posted on, e.g. "Dice" or "LinkedIn". */
+  publisher: string | null;
 }
 
 export type Preferences = Omit<JobPreferences, "areas"> & { areas: Area[] };

@@ -7,7 +7,12 @@ import type { RawAd } from "../types";
 
 const MAX_DESCRIPTION_CHARS = 30_000;
 
-export type BoardSource = Exclude<JobSource, "JSEARCH">;
+/** Sources that are a single company's job board. */
+export type BoardSource = Extract<JobSource, "GREENHOUSE" | "LEVER" | "ASHBY">;
+
+export function isBoardSource(source: JobSource): source is BoardSource {
+  return source === "GREENHOUSE" || source === "LEVER" || source === "ASHBY";
+}
 
 export interface Board {
   source: BoardSource;
@@ -72,7 +77,7 @@ async function greenhouse({ boardToken, name }: Board & { name: string }): Promi
   }>(`https://boards-api.greenhouse.io/v1/boards/${boardToken}/jobs?content=true`);
   return (data.jobs ?? []).map((j) => {
     const location = j.location?.name ?? null;
-    return ad({
+    return boardAd({
       source: "GREENHOUSE",
       externalId: `${boardToken}:${j.id}`,
       title: j.title,
@@ -106,7 +111,7 @@ async function lever({ boardToken, name }: Board & { name: string }): Promise<Ra
     const lists = (j.lists ?? []).map((l) => `${l.text}\n${htmlToText(l.content)}`);
     const max = j.salaryRange?.max ?? j.salaryRange?.min;
     const perYear = max && /hour/i.test(j.salaryRange?.interval ?? "") ? max * 2080 : max;
-    return ad({
+    return boardAd({
       source: "LEVER",
       externalId: `${boardToken}:${j.id}`,
       title: j.text,
@@ -141,7 +146,7 @@ async function ashby({ boardToken, name }: Board & { name: string }): Promise<Ra
   return (data.jobs ?? [])
     .filter((j) => j.isListed !== false)
     .map((j) =>
-      ad({
+      boardAd({
         source: "ASHBY",
         externalId: `${boardToken}:${j.id}`,
         title: j.title,
@@ -157,7 +162,8 @@ async function ashby({ boardToken, name }: Board & { name: string }): Promise<Ra
     );
 }
 
-function ad(a: {
+/** Builds a RawAd from a board posting; the title and location lead the description. */
+export function boardAd(a: {
   source: BoardSource;
   externalId: string;
   title: string;
@@ -181,6 +187,7 @@ function ad(a: {
     yearsRequired: null,
     nearby: false,
     area: null,
+    publisher: null,
   };
 }
 

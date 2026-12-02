@@ -11,21 +11,23 @@ export interface JSearchQuery {
 }
 
 /**
- * One query per area and location mode; an area's titles are OR-ed into a single query
- * so a scheduled run costs only a few of the monthly searches.
+ * One query per area and location mode, each for a single title. JSearch no longer honours
+ * `"A" OR "B"`, so the titles take turns: `turn` (the number of earlier searches) picks the
+ * title, and every title comes up within a few runs without spending more of the monthly budget.
  */
-export function jsearchQueries(prefs: Preferences): JSearchQuery[] {
+export function jsearchQueries(prefs: Preferences, turn: number): JSearchQuery[] {
   const queries: JSearchQuery[] = [];
   for (const area of prefs.areas) {
-    const titles = area.titles.map((t) => (t.includes(" ") ? `"${t}"` : t)).join(" OR ");
-    if (prefs.remote) queries.push({ area: area.name, query: titles, remote: true });
-    if (prefs.onsite && prefs.city) queries.push({ area: area.name, query: `${titles} in ${prefs.city}`, remote: false });
+    const title = area.titles[turn % area.titles.length];
+    if (prefs.remote) queries.push({ area: area.name, query: title, remote: true });
+    if (prefs.onsite && prefs.city) queries.push({ area: area.name, query: `${title} in ${prefs.city}`, remote: false });
   }
   return queries;
 }
 
 interface JSearchJob {
   job_id?: string;
+  job_publisher?: string;
   job_title?: string;
   employer_name?: string;
   job_description?: string;
@@ -54,21 +56,24 @@ export async function searchJSearch(q: JSearchQuery, prefs: Preferences, firstRu
     page: "1",
     num_pages: "1",
     country: "us",
-    date_posted: firstRun ? "month" : "3days",
+    // A week, so jobs posted while the other titles had their turn aren't missed.
+    date_posted: firstRun ? "month" : "week",
   });
   if (q.remote) params.set("work_from_home", "true");
   if (!q.remote && prefs.radiusMiles) params.set("radius", String(Math.round(prefs.radiusMiles * 1.609)));
 
-  const res = await fetch(`https://${HOST}/search?${params}`, {
+  const res = await fetch(`https://${HOST}/search-v2?${params}`, {
     headers: { "x-rapidapi-key": key, "x-rapidapi-host": HOST },
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(45_000),
   });
   if (res.status === 401 || res.status === 403) throw new Error("JSearch rejected the RAPIDAPI_KEY (check the key and that you're subscribed to JSearch).");
   if (res.status === 429) throw new Error("JSearch's monthly or per-second limit was reached.");
   if (!res.ok) throw new Error(`JSearch returned ${res.status}.`);
 
-  const body = (await res.json()) as { data?: JSearchJob[] };
-  return (body.data ?? []).flatMap((j): RawAd[] => {
+  // search-v2 nests the jobs under `data.jobs`; the old /search endpoint (now removed) returned `data` as the list.
+  const body = (await res.json()) as { data?: JSearchJob[] | { jobs?: JSearchJob[] } };
+  const jobs = Array.isArray(body.data) ? body.data : (body.data?.jobs ?? []);
+  return jobs.flatMap((j): RawAd[] => {
     if (!j.job_id || !j.job_title || !j.job_description) return [];
     const location = j.job_location || [j.job_city, j.job_state].filter(Boolean).join(", ") || null;
     const months = j.job_required_experience?.required_experience_in_months;
@@ -88,6 +93,7 @@ export async function searchJSearch(q: JSearchQuery, prefs: Preferences, firstRu
         yearsRequired: months ? Math.round(months / 12) : null,
         nearby: !q.remote,
         area: q.area,
+        publisher: j.job_publisher?.trim() || null,
       },
     ];
   });

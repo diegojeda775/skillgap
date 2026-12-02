@@ -350,6 +350,8 @@ enum JobSource {
   GREENHOUSE
   LEVER
   ASHBY
+  DICE
+  WELLFOUND
 }
 
 /// A company whose public job board is checked on every search.
@@ -366,6 +368,19 @@ model WatchedCompany {
   @@unique([userId, source, boardToken])
 }
 
+/// A company job board searched for every user, learned from job links in search results.
+/// The built-in boards live in src/lib/discover/sources/greenhouse-boards.ts.
+model JobBoard {
+  id         String    @id @default(cuid())
+  source     JobSource
+  boardToken String
+  /// Failed fetches in a row; a board that keeps failing is skipped.
+  failures   Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  @@unique([source, boardToken])
+}
+
 enum FoundJobStatus {
   NEW
   ADDED
@@ -379,6 +394,8 @@ model FoundJob {
   /// The preference area whose titles matched it.
   area          String?
   source        JobSource
+  /// The site JSearch found it on (e.g. "Dice", "LinkedIn").
+  publisher     String?
   externalId    String
   title         String
   company       String?

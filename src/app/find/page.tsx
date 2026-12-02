@@ -8,6 +8,8 @@ import type { FoundJobStatus } from "@/generated/prisma/enums";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { activeRun, jsearchMonthlyLimit, jsearchUsedThisMonth } from "@/lib/discover/run";
+import { apifyEnabled } from "@/lib/discover/sources/apify";
+import { GREENHOUSE_BOARDS } from "@/lib/discover/sources/greenhouse-boards";
 import { yearsCeiling } from "@/lib/discover/types";
 import { preferencesFormValues } from "@/lib/discover/values";
 import { addToTracker, removeCompany, setFoundStatus } from "./actions";
@@ -18,14 +20,14 @@ const VIEWS: { id: FoundJobStatus; label: string }[] = [
   { id: "DISMISSED", label: "Dismissed" },
 ];
 
-const SOURCE_LABELS = { JSEARCH: "Job boards", GREENHOUSE: "Greenhouse", LEVER: "Lever", ASHBY: "Ashby" } as const;
+const SOURCE_LABELS = { JSEARCH: "Job boards", GREENHOUSE: "Greenhouse", LEVER: "Lever", ASHBY: "Ashby", DICE: "Dice", WELLFOUND: "Wellfound" } as const;
 
 export default async function FindPage({ searchParams }: PageProps<"/find">) {
   const user = await requireUser();
   const wanted = String((await searchParams).show ?? "").toUpperCase();
   const show = VIEWS.find((v) => v.id === wanted)?.id ?? "NEW";
 
-  const [{ values, saved }, running, lastRun, companies, counts, found, hasMaster, used] = await Promise.all([
+  const [{ values, saved }, running, lastRun, companies, counts, found, hasMaster, used, learnedBoards] = await Promise.all([
     preferencesFormValues(user.id),
     activeRun(user.id),
     db.searchRun.findFirst({ where: { userId: user.id, status: { not: "RUNNING" } }, orderBy: { startedAt: "desc" } }),
@@ -38,9 +40,17 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
     }),
     db.resume.count({ where: { userId: user.id, isMaster: true } }).then((n) => n > 0),
     jsearchUsedThisMonth(user.id),
+    db.jobBoard.count({ where: { source: "GREENHOUSE", boardToken: { notIn: GREENHOUSE_BOARDS }, failures: { lt: 3 } } }),
   ]);
   const count = (s: FoundJobStatus) => counts.find((c) => c.status === s)?._count ?? 0;
   const hasKey = Boolean(process.env.RAPIDAPI_KEY);
+  const hasApify = apifyEnabled();
+  const sites = [
+    hasKey && "JSearch (LinkedIn, Indeed and more)",
+    `Greenhouse (${GREENHOUSE_BOARDS.length + learnedBoards} companies)`,
+    hasApify && "Dice",
+    hasApify && "Wellfound",
+  ].filter(Boolean);
 
   return (
     <div className="mx-auto max-w-4xl space-y-6 pb-24">
@@ -49,8 +59,8 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Find jobs</h1>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            Searches job boards and the companies you watch, scores each ad against your master resume, and puts the
-            best fits in your tracker&apos;s Found column.
+            Searches job sites for your titles, scores each ad against your master resume, and puts the best fits in
+            your tracker&apos;s Found column.
           </p>
         </div>
         {saved && <SearchNowButton running={Boolean(running)} />}
@@ -77,8 +87,9 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
               </p>
               <p className="text-xs text-neutral-500">
                 Auto-adds fits of {values.autoAddScore}+ · {values.autoSearch ? "searches twice a day" : "auto search off"}
-                {hasKey && ` · ${Math.max(0, jsearchMonthlyLimit() - used)} board searches left this month`}
+                {hasKey && ` · ${Math.max(0, jsearchMonthlyLimit() - used)} JSearch searches left this month`}
               </p>
+              <p className="text-xs text-neutral-500">Searching {sites.join(" · ")}</p>
               <RunStatus running={Boolean(running)} lastRun={lastRun} />
             </div>
             <EditPreferencesButton initial={values} />
@@ -90,10 +101,19 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
               it, found jobs aren&apos;t scored or added automatically.
             </Notice>
           )}
-          {!hasKey && (
+          {(!hasKey || !hasApify) && (
             <Notice>
-              Only watched companies are searched. To search LinkedIn, Indeed and other boards, add a free JSearch key from
-              RapidAPI as <code>RAPIDAPI_KEY</code> in <code>.env</code> and restart the app.
+              {!hasKey && (
+                <>
+                  To search LinkedIn, Indeed and other boards, add a free JSearch key from RapidAPI as <code>RAPIDAPI_KEY</code>.{" "}
+                </>
+              )}
+              {!hasApify && (
+                <>
+                  To search Dice and Wellfound, add an Apify token (the free plan is enough) as <code>APIFY_TOKEN</code>.{" "}
+                </>
+              )}
+              Put it in <code>.env</code> and restart the app.
             </Notice>
           )}
 
@@ -102,7 +122,8 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
               <Building2 className="size-4 text-neutral-400" aria-hidden /> Companies to watch
             </h2>
             <p className="mb-3 mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-              Their open jobs are checked on every search. Works with companies hiring through Greenhouse, Lever or Ashby.
+              Optional: companies whose every open job is checked on each search, on top of the sites above. Works with
+              companies hiring through Greenhouse, Lever or Ashby.
             </p>
             <AddCompanyForm />
             {companies.length > 0 && (
@@ -166,7 +187,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
                           {[
                             f.area,
                             f.yearsRequired !== null && `${f.yearsRequired}+ yrs asked`,
-                            SOURCE_LABELS[f.source],
+                            f.source === "JSEARCH" && f.publisher ? `via ${f.publisher}` : SOURCE_LABELS[f.source],
                             f.postedAt && `posted ${f.postedAt.toLocaleDateString()}`,
                           ]
                             .filter(Boolean)

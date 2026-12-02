@@ -1,10 +1,14 @@
+import type { JobSource } from "@/generated/prisma/enums";
 import { type Preferences, type RawAd, yearsCeiling } from "./types";
 
 // Words that don't tell roles apart.
 const FILLER = new Set(["a", "an", "and", "the", "of", "for", "to", "in", "i", "ii", "iii", "iv", "1", "2", "3", "jr", "junior", "entry", "level", "associate", "remote", "hybrid"]);
 const SENIOR = /\b(senior|sr\.?|staff|principal|lead|manager|director|head of|architect|vp|vice president|chief)\b/i;
-const NON_US = /\b(canada|mexico|brazil|argentina|colombia|uk|united kingdom|england|ireland|europe|emea|apac|latam|germany|france|spain|portugal|netherlands|poland|india|philippines|australia|singapore|japan)\b/i;
+const NON_US = /\b(canada|mexico|brazil|argentina|colombia|uk|united kingdom|england|ireland|europe|emea|apac|latam|germany|france|spain|portugal|netherlands|poland|india|philippines|australia|singapore|japan|estonia|latvia|lithuania|romania|ukraine|serbia|czech|hungary|sweden|norway|denmark|finland|italy|switzerland|austria|belgium|israel|turkey|south africa|nigeria|kenya|egypt|uae|dubai|pakistan|vietnam|thailand|indonesia|malaysia|korea|china|taiwan|hong kong|new zealand|chile|peru|costa rica|uruguay|london|toronto|vancouver|berlin|dublin|amsterdam|paris|bangalore|bengaluru)\b/i;
 const US = /\b(us|usa|u\.s\.?|united states|america|anywhere)\b/i;
+
+/** Sources that search by title, so their results only need to be related to one. */
+const SEARCHED = new Set<JobSource>(["JSEARCH", "DICE", "WELLFOUND"]);
 
 export type DropReason = "title" | "senior" | "years" | "location" | "salary" | "excluded";
 
@@ -51,9 +55,8 @@ export function dropReason(ad: RawAd, prefs: Preferences): DropReason | null {
     return "excluded";
   }
 
-  // JSearch already searched for the area's titles; board jobs must match one.
-  if (ad.source !== "JSEARCH" && !matchArea(ad.title, prefs)) return "title";
-  if (ad.source === "JSEARCH" && !matchArea(ad.title, prefs) && !looselyRelated(ad.title, prefs)) return "title";
+  // Search sources already searched for the area's titles; board jobs must match one.
+  if (!matchArea(ad.title, prefs) && !(SEARCHED.has(ad.source) && looselyRelated(ad.title, prefs))) return "title";
 
   if (prefs.experienceYears < 5 && SENIOR.test(ad.title)) return "senior";
 
