@@ -5,10 +5,10 @@ import { createJobRecord } from "@/lib/jobs/create";
 import { resumeForAnalysis } from "@/lib/resume/skills";
 import { dropReason, jobKey, matchArea, parseYearsRequired } from "./filter";
 import { scoreAds } from "./score";
-import { ApifyStop, apifyEnabled, apifyMaxResults, searchDice, searchWellfound } from "./sources/apify";
+import { ApifyStop, apifyEnabled, apifyMaxResults, diceModes, searchDice, searchWellfound } from "./sources/apify";
 import { boardFromUrl, boardJobs, isBoardSource } from "./sources/boards";
 import { searchGreenhouse } from "./sources/greenhouse";
-import { GREENHOUSE_BOARDS } from "./sources/greenhouse-boards";
+import { BLOCKED_GREENHOUSE_BOARDS, GREENHOUSE_BOARDS } from "./sources/greenhouse-boards";
 import { jsearchQueries, searchJSearch } from "./sources/jsearch";
 import { type Preferences, type RawAd, toPreferences } from "./types";
 
@@ -114,7 +114,9 @@ export async function runSearch(runId: string) {
     // Greenhouse as a site: the built-in boards plus those learned from search results.
     const learned = await db.jobBoard.findMany({ where: { source: "GREENHOUSE", failures: { lt: MAX_BOARD_FAILURES } } });
     const watchedTokens = new Set(companies.filter((c) => c.source === "GREENHOUSE").map((c) => c.boardToken));
-    const greenhouseTokens = [...new Set([...GREENHOUSE_BOARDS, ...learned.map((b) => b.boardToken)])].filter((t) => !watchedTokens.has(t));
+    const greenhouseTokens = [...new Set([...GREENHOUSE_BOARDS, ...learned.map((b) => b.boardToken)])].filter(
+      (t) => !watchedTokens.has(t) && !BLOCKED_GREENHOUSE_BOARDS.includes(t),
+    );
     const searchGreenhouseSite = () =>
       searchGreenhouse(greenhouseTokens, prefs, (ad) => seenIds.has(`GREENHOUSE:${ad.externalId}`) || seenKeys.has(jobKey(ad.title, ad.company))).catch((error) => {
         warnings.push(`Greenhouse: ${message(error)}`);
@@ -135,12 +137,18 @@ export async function runSearch(runId: string) {
     };
     const searchDiceAll = async () => {
       const found: RawAd[] = [];
-      const perTitle = Math.max(5, Math.ceil(apifyMaxResults() / picks.length));
+      const modes = diceModes(prefs);
+      const perRun = Math.max(4, Math.ceil(apifyMaxResults() / (picks.length * modes.length)));
       // One at a time: the free plan has little memory for parallel runs.
-      for (const p of picks) found.push(...(await apify("Dice", () => searchDice(p.title, p.area, prefs, firstRun, perTitle))));
+      for (const p of picks) {
+        for (const mode of modes) found.push(...(await apify("Dice", () => searchDice(p.title, p.area, mode, prefs, firstRun, perRun))));
+      }
       return found;
     };
-    const searchWellfoundAll = () => apify("Wellfound", () => searchWellfound(picks, prefs, apifyMaxResults()));
+    // Only listings worth a full-ad fetch: new, and passing the filters on title, level, location and pay.
+    const worthFetching = (ad: RawAd) =>
+      !seenIds.has(`${ad.source}:${ad.externalId}`) && !seenKeys.has(jobKey(ad.title, ad.company)) && !dropReason(ad, prefs);
+    const searchWellfoundAll = () => apify("Wellfound", () => searchWellfound(picks, prefs, worthFetching));
 
     const [jsearchAds, watchedAds, greenhouse, diceAds, wellfoundAds] = await Promise.all([
       searchJSearchAll(),
@@ -164,8 +172,7 @@ export async function runSearch(runId: string) {
       if (dropReason(ad, prefs)) continue;
       fresh.push({ ...ad, area: ad.area ?? matchArea(ad.title, prefs) });
     }
-    fresh.sort((a, b) => (b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0));
-    const kept = fresh.slice(0, MAX_SCORED);
+    const kept = pickForScoring(fresh, prefs);
 
     // --- Score ---
     const master = await db.resume.findFirst({ where: { userId, isMaster: true } });
@@ -272,6 +279,31 @@ export async function refilterNew(userId: string, prefs: Preferences) {
 }
 
 /**
+ * The ads worth scoring this run, up to MAX_SCORED: ads whose title matches one of the wanted
+ * titles come before ads that are only related, then the newest. No source gets more than its
+ * share while others have ads waiting, so one big source can't crowd the rest out.
+ */
+function pickForScoring(ads: RawAd[], prefs: Preferences): RawAd[] {
+  const ranked = [...ads].sort((a, b) => {
+    const exact = Number(matchArea(b.title, prefs) !== null) - Number(matchArea(a.title, prefs) !== null);
+    return exact || (b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0);
+  });
+  const share = Math.ceil(MAX_SCORED / new Set(ads.map((a) => a.source)).size);
+  const perSource = new Map<string, number>();
+  const picked: RawAd[] = [];
+  const passedOver: RawAd[] = [];
+  for (const ad of ranked) {
+    const n = perSource.get(ad.source) ?? 0;
+    if (n < share) {
+      perSource.set(ad.source, n + 1);
+      picked.push(ad);
+    } else passedOver.push(ad);
+  }
+  // Room left (some sources had few ads): fill it in rank order.
+  return [...picked, ...passedOver].slice(0, MAX_SCORED);
+}
+
+/**
  * Learns Greenhouse boards from job links in search results, so later searches cover those
  * companies too, and tracks learned boards that keep failing (closed or renamed).
  */
@@ -280,7 +312,9 @@ async function rememberBoards(searchAds: RawAd[], ok: string[], failed: string[]
     const tokens = new Set<string>();
     for (const ad of searchAds) {
       const board = ad.url ? boardFromUrl(ad.url) : null;
-      if (board?.source === "GREENHOUSE" && !GREENHOUSE_BOARDS.includes(board.boardToken)) tokens.add(board.boardToken);
+      if (board?.source === "GREENHOUSE" && ![...GREENHOUSE_BOARDS, ...BLOCKED_GREENHOUSE_BOARDS].includes(board.boardToken)) {
+        tokens.add(board.boardToken);
+      }
     }
     if (tokens.size) {
       await db.jobBoard.createMany({ data: [...tokens].map((boardToken) => ({ source: "GREENHOUSE" as const, boardToken })), skipDuplicates: true });

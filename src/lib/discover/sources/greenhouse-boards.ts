@@ -5,11 +5,14 @@
  */
 export const GREENHOUSE_BOARDS = [
   "affirm", "airbnb", "airtable", "andurilindustries", "anthropic", "appian", "asana", "betterment", "brex",
-  "calendly", "calm", "carta", "checkr", "chime", "clear", "cloudflare", "cockroachlabs", "coinbase", "databricks",
+  "calendly", "calm", "carta", "checkr", "chime", "clear", "cloudflare", "cockroachlabs", "databricks",
   "datadog", "discord", "doordashusa", "doximity", "dropbox", "duolingo", "elastic", "epicgames", "figma",
   "fireblocks", "fivetran", "flexport", "gemini", "gitlab", "grafanalabs", "gusto", "instacart", "lattice",
   "launchdarkly", "lyft", "mercury", "mongodb", "netlify", "newrelic", "nextdoor", "nuro", "okta", "oscar",
-  "pagerduty", "peloton", "pinterest", "planetscale", "reddit", "relativity", "riotgames", "ripple", "roblox",
-  "robinhood", "samsara", "scaleai", "sofi", "spacex", "squarespace", "stripe", "toast", "twilio", "twitch",
+  "pagerduty", "peloton", "planetscale", "relativity", "riotgames", "ripple", "roblox",
+  "robinhood", "samsara", "scaleai", "sofi", "spacex", "squarespace", "toast", "twilio", "twitch",
   "vercel", "waymo", "webflow", "ziprecruiter", "zoominfo",
 ];
+
+/** Boards never searched, even when found in search results: their roles scored poorly for this user's level. */
+export const BLOCKED_GREENHOUSE_BOARDS = ["coinbase", "pinterest", "reddit", "stripe"];

@@ -64,7 +64,8 @@ export async function searchJSearch(q: JSearchQuery, prefs: Preferences, firstRu
 
   const res = await fetch(`https://${HOST}/search-v2?${params}`, {
     headers: { "x-rapidapi-key": key, "x-rapidapi-host": HOST },
-    signal: AbortSignal.timeout(45_000),
+    // search-v2 can take most of a minute on a broad query.
+    signal: AbortSignal.timeout(75_000),
   });
   if (res.status === 401 || res.status === 403) throw new Error("JSearch rejected the RAPIDAPI_KEY (check the key and that you're subscribed to JSearch).");
   if (res.status === 429) throw new Error("JSearch's monthly or per-second limit was reached.");

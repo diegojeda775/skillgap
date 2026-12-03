@@ -5,9 +5,9 @@ const MAX_DESCRIPTION_CHARS = 30_000;
 /** Apify's synchronous endpoint waits at most 300 s; leave room for the response. */
 const RUN_TIMEOUT_SECS = 270;
 
-// Hosted scrapers on Apify's store, both pay-per-result and usable on the free plan.
+// Hosted scrapers on Apify's store, both billed per job and usable on the free plan.
 const DICE_ACTOR = "khadinakbar~dice-com-jobs-scraper";
-const WELLFOUND_ACTOR = "cirkit~wellfound-jobs-scraper";
+const WELLFOUND_ACTOR = "clearpath~wellfound-api-ppe";
 
 export function apifyEnabled() {
   return Boolean(process.env.APIFY_TOKEN);
@@ -52,16 +52,23 @@ async function runActor(actor: string, input: object, maxItems: number): Promise
   return items.flatMap((i) => (i && typeof i === "object" && Array.isArray((i as { jobs?: unknown }).jobs) ? (i as { jobs: Record<string, unknown>[] }).jobs : [i]));
 }
 
-/** Searches Dice for one title. One actor run per call. */
-export async function searchDice(title: string, area: string, prefs: Preferences, firstRun: boolean, maxItems: number): Promise<RawAd[]> {
-  const nearCity = prefs.onsite && prefs.city ? prefs.city : null;
+/** Where a Dice search looks: remote jobs anywhere, or on-site/hybrid jobs near the user's city. */
+export type DiceMode = "remote" | "local";
+
+/** The Dice searches the preferences call for: remote and local are separate, since a city search returns only on-site jobs. */
+export function diceModes(prefs: Preferences): DiceMode[] {
+  return [prefs.remote && "remote", prefs.onsite && prefs.city && "local"].filter((m): m is DiceMode => Boolean(m));
+}
+
+/** Searches Dice for one title, remote or near the user's city. One actor run per call. */
+export async function searchDice(title: string, area: string, mode: DiceMode, prefs: Preferences, firstRun: boolean, maxItems: number): Promise<RawAd[]> {
   const items = await runActor(
     DICE_ACTOR,
     {
       searchQuery: title,
-      // With a city, Dice also returns remote jobs; without one, ask for remote only.
-      ...(nearCity ? { location: nearCity, radiusMiles: prefs.radiusMiles ?? 25 } : { workplaceTypes: ["Remote"] }),
-      ...(nearCity && !prefs.remote ? { workplaceTypes: ["On-Site", "Hybrid"] } : {}),
+      ...(mode === "remote"
+        ? { workplaceTypes: ["Remote"] }
+        : { location: prefs.city, radiusMiles: prefs.radiusMiles ?? 25, workplaceTypes: ["On-Site", "Hybrid"] }),
       postedWithin: firstRun ? "any" : "7days",
       maxResults: maxItems,
       includeJobDetails: true,
@@ -75,7 +82,8 @@ export async function searchDice(title: string, area: string, prefs: Preferences
     const description = str(j.description);
     if (!jobTitle || !url || !description) return [];
     const location = str(j.location);
-    const isRemote = j.isRemote === true || /remote/i.test(str(j.workplaceType) ?? "");
+    // Dice marks jobs listed as "Remote / On-Site" as remote; those are on-site somewhere, so only a plain "Remote" counts.
+    const isRemote = str(j.workplaceType) === "Remote";
     return [
       {
         source: "DICE",
@@ -91,7 +99,7 @@ export async function searchDice(title: string, area: string, prefs: Preferences
         salary: str(j.salaryText),
         maxYearlySalary: num(j.salaryYearlyMaxEstimate) ?? num(j.salaryYearlyMinEstimate),
         yearsRequired: null,
-        nearby: Boolean(nearCity) && !isRemote,
+        nearby: mode === "local",
         area,
         publisher: null,
       },
@@ -99,46 +107,82 @@ export async function searchDice(title: string, area: string, prefs: Preferences
   });
 }
 
-/** Searches Wellfound for each area's title, remote and/or in the user's city. One actor run. */
-export async function searchWellfound(titles: { title: string; area: string }[], prefs: Preferences, maxItems: number): Promise<RawAd[]> {
-  const locations = [prefs.remote && "remote", prefs.onsite && prefs.city ? prefs.city.split(",")[0].trim() : null].filter(
-    (l): l is string => Boolean(l),
-  );
-  const items = await runActor(
-    WELLFOUND_ACTOR,
-    { roles: titles.map((t) => t.title), locations, includeDescription: true, maxItems, maxPagesPerQuery: 1 },
-    maxItems,
-  );
-  return items.flatMap((j): RawAd[] => {
-    const jobTitle = str(j.title);
-    const url = str(j.jobUrl);
-    const description = str(j.description);
-    if (!jobTitle || !url || !description) return [];
-    const location = Array.isArray(j.locationNames) ? j.locationNames.filter((l) => typeof l === "string").join(" / ") || null : null;
-    const isRemote = j.isRemote === true;
-    const searched = str(j.searchRole)?.toLowerCase();
-    const max = num(j.salaryMax);
-    return [
-      {
-        source: "WELLFOUND",
-        externalId: str(j.jobId) ?? String(j.jobId ?? url),
-        title: jobTitle.trim(),
-        company: str(j.companyName)?.trim() || null,
-        location,
-        isRemote,
-        url,
-        description: [jobTitle, location, description].filter(Boolean).join("\n\n").slice(0, MAX_DESCRIPTION_CHARS),
-        postedAt: date(j.postedAt),
-        salary: str(j.compensation),
-        maxYearlySalary: max && (str(j.salaryCurrency) ?? "USD") === "USD" ? max : null,
-        yearsRequired: num(j.yearsExperienceMin),
-        // Wellfound's city searches are by metro area, so treat on-site results there as nearby.
-        nearby: !isRemote && locations.length > 0 && prefs.onsite,
-        area: titles.find((t) => t.title.toLowerCase() === searched)?.area ?? null,
-        publisher: null,
-      },
-    ];
-  });
+/** Listings read per Wellfound search, and full ads fetched for those that pass the filters. */
+const WELLFOUND_LISTINGS = 12;
+const WELLFOUND_DETAILS = 4;
+const WELLFOUND_MAX_AGE_DAYS = 60;
+
+/**
+ * Searches Wellfound's remote job pages for each title (wellfound.com/role/r/<title>). Its search
+ * results carry no description, so this filters the listings first and then fetches the full ad
+ * for just the best few. Each page and each ad is a run, billed per job.
+ */
+export async function searchWellfound(
+  titles: { title: string; area: string }[],
+  prefs: Preferences,
+  keep: (ad: RawAd) => boolean,
+): Promise<RawAd[]> {
+  if (!prefs.remote) return [];
+  // On Apify's free plan the actor reads only the first URL of a run, so each page is its own run.
+  // Titles Wellfound has no page for ("Desktop Support Technician") come back empty for a fraction of a cent.
+  const perPage = Math.max(4, Math.ceil(WELLFOUND_LISTINGS / titles.length));
+  const listed: RawAd[] = [];
+  for (const t of titles) {
+    const url = `https://wellfound.com/role/r/${slug(t.title)}`;
+    const items = await runActor(WELLFOUND_ACTOR, { urls: [url], onlyRemoteJobs: true, pageLimit: 1, sortBy: "LAST_POSTED" }, perPage);
+    listed.push(...items.map((j) => wellfoundAd(j, t.area)).filter((ad): ad is RawAd => ad !== null));
+  }
+  // Wellfound's role pages also list years-old posts that were never closed.
+  const cutoff = Date.now() - WELLFOUND_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  const candidates = listed
+    .filter((ad) => (ad.postedAt?.getTime() ?? 0) >= cutoff && keep(ad))
+    .sort((a, b) => (b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0))
+    .slice(0, WELLFOUND_DETAILS);
+  if (!candidates.length) return [];
+
+  const ads: RawAd[] = [];
+  for (const c of candidates) {
+    const [detail] = await runActor(WELLFOUND_ACTOR, { urls: [c.url], pageLimit: 1 }, 1);
+    const ad = detail ? wellfoundAd(detail, c.area) : null;
+    if (ad && ad.description.length > ad.title.length + 200) ads.push(ad);
+  }
+  return ads;
+}
+
+function wellfoundAd(j: Record<string, unknown>, area: string | null): RawAd | null {
+  const title = str(j.title)?.trim();
+  const url = str(j.url);
+  const id = str(j.id);
+  if (!title || !url || !id) return null;
+  const location = Array.isArray(j.location_names) ? j.location_names.filter((l) => typeof l === "string").join(" / ") || null : null;
+  const pay = (j.base_salary ?? null) as { currency?: string; unit?: string; max_value?: number; min_value?: number } | null;
+  const max = pay?.currency === "USD" && pay.unit === "YEAR" ? (num(pay.max_value) ?? num(pay.min_value)) : null;
+  const posted = num(j.live_start_at);
+  return {
+    source: "WELLFOUND",
+    externalId: id,
+    title,
+    company: str(j.company_name)?.trim() || null,
+    location,
+    isRemote: j.remote === true,
+    url,
+    description: [title, location, str(j.description)].filter(Boolean).join("\n\n").slice(0, MAX_DESCRIPTION_CHARS),
+    postedAt: posted ? new Date(posted * 1000) : null,
+    salary: str(j.compensation),
+    maxYearlySalary: max,
+    yearsRequired: num(j.years_experience_min),
+    nearby: false,
+    area,
+    publisher: null,
+  };
+}
+
+/** "Full Stack Engineer" → "full-stack-engineer", the form Wellfound's role pages use. */
+function slug(title: string) {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 }
 
 function str(v: unknown): string | null {

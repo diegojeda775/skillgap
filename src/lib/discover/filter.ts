@@ -4,13 +4,22 @@ import { type Preferences, type RawAd, yearsCeiling } from "./types";
 // Words that don't tell roles apart.
 const FILLER = new Set(["a", "an", "and", "the", "of", "for", "to", "in", "i", "ii", "iii", "iv", "1", "2", "3", "jr", "junior", "entry", "level", "associate", "remote", "hybrid"]);
 const SENIOR = /\b(senior|sr\.?|staff|principal|lead|manager|director|head of|architect|vp|vice president|chief)\b/i;
+// Levels in a title that ask for more than a few years: "Engineer III", "SDE 3", "Tier 4", "L5".
+const HIGH_LEVEL = /\b(iii|iv|v|vi|3|4|5|6|l[4-9]|p[4-9]|e[5-9])\b/i;
+// Job nouns that don't say which job: "Help Desk Analyst" and "Deal Desk Analyst" share one.
+// Each group is interchangeable ("IT Support Technician" ~ "IT Support Specialist").
+const ROLE_GROUPS = [
+  ["engineer", "developer", "programmer", "sde", "swe"],
+  ["technician", "tech", "specialist", "analyst", "administrator", "admin"],
+];
+const ROLE_WORDS = new Set(ROLE_GROUPS.flat());
 const NON_US = /\b(canada|mexico|brazil|argentina|colombia|uk|united kingdom|england|ireland|europe|emea|apac|latam|germany|france|spain|portugal|netherlands|poland|india|philippines|australia|singapore|japan|estonia|latvia|lithuania|romania|ukraine|serbia|czech|hungary|sweden|norway|denmark|finland|italy|switzerland|austria|belgium|israel|turkey|south africa|nigeria|kenya|egypt|uae|dubai|pakistan|vietnam|thailand|indonesia|malaysia|korea|china|taiwan|hong kong|new zealand|chile|peru|costa rica|uruguay|london|toronto|vancouver|berlin|dublin|amsterdam|paris|bangalore|bengaluru)\b/i;
 const US = /\b(us|usa|u\.s\.?|united states|america|anywhere)\b/i;
 
 /** Sources that search by title, so their results only need to be related to one. */
 const SEARCHED = new Set<JobSource>(["JSEARCH", "DICE", "WELLFOUND"]);
 
-export type DropReason = "title" | "senior" | "years" | "location" | "salary" | "excluded";
+export type DropReason = "title" | "senior" | "intern" | "years" | "location" | "salary" | "excluded";
 
 /** Which preference area an ad's title belongs to, or null when it matches none. */
 export function matchArea(title: string, prefs: Pick<Preferences, "areas">): string | null {
@@ -19,10 +28,13 @@ export function matchArea(title: string, prefs: Pick<Preferences, "areas">): str
     for (const wanted of area.titles) {
       const want = tokens(wanted);
       if (!want.length) continue;
-      const shared = want.filter((w) => words.includes(w)).length;
-      // Every word of a short title ("Software Engineer"), or at least two of a longer one
-      // ("IT Support Technician" ~ "IT Support Specialist").
-      if (shared >= Math.min(2, want.length) && shared >= Math.ceil(want.length / 2)) return area.name;
+      // Every word that says what the job is ("help desk", "full stack", "software") must be there.
+      // With just one such word, the kind of job ("engineer", "technician") must match or be its
+      // equivalent; two are specific enough on their own ("IT Support Engineer" ~ "IT Support Specialist").
+      const specific = want.filter((w) => !ROLE_WORDS.has(w));
+      const roles = want.filter((w) => ROLE_WORDS.has(w));
+      const sameRole = roles.every((r) => ROLE_GROUPS.some((g) => g.includes(r) && g.some((w) => words.includes(w))));
+      if (specific.every((w) => words.includes(w)) && (sameRole || specific.length >= 2)) return area.name;
     }
   }
   return null;
@@ -58,7 +70,9 @@ export function dropReason(ad: RawAd, prefs: Preferences): DropReason | null {
   // Search sources already searched for the area's titles; board jobs must match one.
   if (!matchArea(ad.title, prefs) && !(SEARCHED.has(ad.source) && looselyRelated(ad.title, prefs))) return "title";
 
-  if (prefs.experienceYears < 5 && SENIOR.test(ad.title)) return "senior";
+  if (prefs.experienceYears < 5 && (SENIOR.test(ad.title) || HIGH_LEVEL.test(ad.title))) return "senior";
+  // Internships want current students.
+  if (prefs.experienceYears >= 1 && /\b(intern|internship|co-?op)\b/i.test(ad.title)) return "intern";
 
   const years = ad.yearsRequired ?? parseYearsRequired(ad.description);
   if (years !== null && years > yearsCeiling(prefs)) return "years";
@@ -95,6 +109,11 @@ function looselyRelated(title: string, prefs: Pick<Preferences, "areas">) {
 function tokens(text: string) {
   return text
     .toLowerCase()
+    // One spelling for words written several ways: "Full-Stack", "Fullstack", "Help Desk", "Helpdesk".
+    .replace(/\bfull[\s-]?stack\b/g, "fullstack")
+    .replace(/\bback[\s-]?end\b/g, "backend")
+    .replace(/\bfront[\s-]?end\b/g, "frontend")
+    .replace(/\bhelp[\s-]?desk\b/g, "helpdesk")
     .replace(/[^a-z0-9+#]+/g, " ")
     .split(" ")
     .filter((w) => w && !FILLER.has(w));
