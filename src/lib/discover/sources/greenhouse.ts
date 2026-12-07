@@ -57,7 +57,8 @@ export async function searchGreenhouse(tokens: string[], prefs: Preferences, see
         isRemote: /remote/i.test(location ?? ""),
         url: j.absolute_url ?? null,
         description: "",
-        postedAt: j.first_published ?? j.updated_at ?? null,
+        // Not updated_at: editing an old ad would make it look new.
+        postedAt: j.first_published ?? null,
       });
       // The description isn't fetched yet, so this checks the title, seniority, location and excluded words in the title.
       if (!seen(ad) && !dropReason(ad, prefs)) candidates.push(ad);

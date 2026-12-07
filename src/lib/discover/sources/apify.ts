@@ -61,7 +61,7 @@ export function diceModes(prefs: Preferences): DiceMode[] {
 }
 
 /** Searches Dice for one title, remote or near the user's city. One actor run per call. */
-export async function searchDice(title: string, area: string, mode: DiceMode, prefs: Preferences, firstRun: boolean, maxItems: number): Promise<RawAd[]> {
+export async function searchDice(title: string, area: string, mode: DiceMode, prefs: Preferences, maxItems: number): Promise<RawAd[]> {
   const items = await runActor(
     DICE_ACTOR,
     {
@@ -69,7 +69,7 @@ export async function searchDice(title: string, area: string, mode: DiceMode, pr
       ...(mode === "remote"
         ? { workplaceTypes: ["Remote"] }
         : { location: prefs.city, radiusMiles: prefs.radiusMiles ?? 25, workplaceTypes: ["On-Site", "Hybrid"] }),
-      postedWithin: firstRun ? "any" : "7days",
+      postedWithin: "today",
       maxResults: maxItems,
       includeJobDetails: true,
       responseFormat: "concise",
@@ -110,7 +110,6 @@ export async function searchDice(title: string, area: string, mode: DiceMode, pr
 /** Listings read per Wellfound search, and full ads fetched for those that pass the filters. */
 const WELLFOUND_LISTINGS = 12;
 const WELLFOUND_DETAILS = 4;
-const WELLFOUND_MAX_AGE_DAYS = 60;
 
 /**
  * Searches Wellfound's remote job pages for each title (wellfound.com/role/r/<title>). Its search
@@ -132,10 +131,9 @@ export async function searchWellfound(
     const items = await runActor(WELLFOUND_ACTOR, { urls: [url], onlyRemoteJobs: true, pageLimit: 1, sortBy: "LAST_POSTED" }, perPage);
     listed.push(...items.map((j) => wellfoundAd(j, t.area)).filter((ad): ad is RawAd => ad !== null));
   }
-  // Wellfound's role pages also list years-old posts that were never closed.
-  const cutoff = Date.now() - WELLFOUND_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  // `keep` applies the 24-hour cutoff too: Wellfound's role pages also list years-old posts.
   const candidates = listed
-    .filter((ad) => (ad.postedAt?.getTime() ?? 0) >= cutoff && keep(ad))
+    .filter(keep)
     .sort((a, b) => (b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0))
     .slice(0, WELLFOUND_DETAILS);
   if (!candidates.length) return [];

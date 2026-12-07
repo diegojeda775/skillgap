@@ -9,7 +9,8 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { activeRun, jsearchMonthlyLimit, jsearchUsedThisMonth } from "@/lib/discover/run";
 import { apifyEnabled } from "@/lib/discover/sources/apify";
-import { GREENHOUSE_BOARDS } from "@/lib/discover/sources/greenhouse-boards";
+import { ASHBY_BOARDS, GREENHOUSE_BOARDS, LEVER_BOARDS } from "@/lib/discover/sources/greenhouse-boards";
+import { metroFor } from "@/lib/discover/sources/metros";
 import { yearsCeiling } from "@/lib/discover/types";
 import { preferencesFormValues } from "@/lib/discover/values";
 import { addToTracker, removeCompany, setFoundStatus } from "./actions";
@@ -20,7 +21,17 @@ const VIEWS: { id: FoundJobStatus; label: string }[] = [
   { id: "DISMISSED", label: "Dismissed" },
 ];
 
-const SOURCE_LABELS = { JSEARCH: "Job boards", GREENHOUSE: "Greenhouse", LEVER: "Lever", ASHBY: "Ashby", DICE: "Dice", WELLFOUND: "Wellfound" } as const;
+const SOURCE_LABELS = {
+  JSEARCH: "Job boards",
+  GREENHOUSE: "Greenhouse",
+  LEVER: "Lever",
+  ASHBY: "Ashby",
+  DICE: "Dice",
+  WELLFOUND: "Wellfound",
+  REMOTE_BOARD: "Remote job board",
+  WORKDAY: "Workday",
+  GOVJOBS: "governmentjobs.com",
+} as const;
 
 export default async function FindPage({ searchParams }: PageProps<"/find">) {
   const user = await requireUser();
@@ -45,11 +56,16 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
   const count = (s: FoundJobStatus) => counts.find((c) => c.status === s)?._count ?? 0;
   const hasKey = Boolean(process.env.RAPIDAPI_KEY);
   const hasApify = apifyEnabled();
+  const metro = metroFor(values.city);
   const sites = [
     hasKey && "JSearch (LinkedIn, Indeed and more)",
     `Greenhouse (${GREENHOUSE_BOARDS.length + learnedBoards} companies)`,
+    `Lever and Ashby (${LEVER_BOARDS.length + ASHBY_BOARDS.length})`,
     hasApify && "Dice",
     hasApify && "Wellfound",
+    values.remote && "Himalayas, Jobicy, RemoteOK, We Work Remotely, Remote First Jobs, Jobspresso",
+    metro && `${metro.name} employers on Workday (${metro.workday.length})`,
+    metro && values.onsite && `${metro.name}-area government jobs`,
   ].filter(Boolean);
 
   return (
@@ -86,7 +102,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
                 {values.minSalary ? ` · $${Math.round(values.minSalary / 1000)}k+` : ""}
               </p>
               <p className="text-xs text-neutral-500">
-                Auto-adds fits of {values.autoAddScore}+ · {values.autoSearch ? "searches twice a day" : "auto search off"}
+                Auto-adds fits of {values.autoAddScore}+ · {values.autoSearch ? "searches twice a day" : "auto search off"} · jobs posted in the past 24 hours
                 {hasKey && ` · ${Math.max(0, jsearchMonthlyLimit() - used)} JSearch searches left this month`}
               </p>
               <p className="text-xs text-neutral-500">Searching {sites.join(" · ")}</p>
@@ -187,7 +203,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
                           {[
                             f.area,
                             f.yearsRequired !== null && `${f.yearsRequired}+ yrs asked`,
-                            f.source === "JSEARCH" && f.publisher ? `via ${f.publisher}` : SOURCE_LABELS[f.source],
+                            f.publisher && f.source !== "WORKDAY" ? `via ${f.publisher}` : SOURCE_LABELS[f.source],
                             f.postedAt && `posted ${f.postedAt.toLocaleDateString()}`,
                           ]
                             .filter(Boolean)

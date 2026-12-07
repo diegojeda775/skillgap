@@ -12,7 +12,14 @@ export const GREENHOUSE_BOARDS = [
   "pagerduty", "peloton", "planetscale", "relativity", "riotgames", "ripple", "roblox",
   "robinhood", "samsara", "scaleai", "sofi", "spacex", "squarespace", "toast", "twilio", "twitch",
   "vercel", "waymo", "webflow", "ziprecruiter", "zoominfo",
+  // Los Angeles-area employers (from jobfinder), live on 2026-12-07.
+  "divergent", "epirus", "ever", "naughtydog", "rocketlab", "scopely", "sonyinteractiveentertainmentglobal",
+  "sweetgreen", "thetradedesk", "thrivemarket", "vardaspace",
 ];
+
+/** Lever and Ashby boards searched for every user, like the Greenhouse ones (jobs.lever.co/<token>, jobs.ashbyhq.com/<token>). */
+export const LEVER_BOARDS = ["chownow", "matchgroup", "spotify"];
+export const ASHBY_BOARDS = ["goodrx"];
 
 /** Boards never searched, even when found in search results: their roles scored poorly for this user's level. */
 export const BLOCKED_GREENHOUSE_BOARDS = ["coinbase", "pinterest", "reddit", "stripe"];

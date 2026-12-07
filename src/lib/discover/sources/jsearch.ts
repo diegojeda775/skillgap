@@ -1,8 +1,14 @@
 import "server-only";
+import { decodeEntities } from "@/lib/ingest/html";
 import type { Preferences, RawAd } from "../types";
 
 const HOST = "jsearch.p.rapidapi.com";
 const MAX_DESCRIPTION_CHARS = 30_000;
+/**
+ * Job sites that charge a subscription to apply. Their listings are rewritten copies whose original
+ * usually can't be found on the company's own careers site, so a job listed only there is skipped.
+ */
+const PAYWALLED = /^jobleads\b/i;
 
 export interface JSearchQuery {
   area: string;
@@ -32,6 +38,8 @@ interface JSearchJob {
   employer_name?: string;
   job_description?: string;
   job_apply_link?: string;
+  job_apply_is_direct?: boolean;
+  apply_options?: { publisher?: string; apply_link?: string; is_direct?: boolean }[];
   job_google_link?: string;
   job_city?: string;
   job_state?: string;
@@ -47,7 +55,7 @@ interface JSearchJob {
 }
 
 /** Runs one JSearch query (one request against the monthly budget). */
-export async function searchJSearch(q: JSearchQuery, prefs: Preferences, firstRun: boolean): Promise<RawAd[]> {
+export async function searchJSearch(q: JSearchQuery, prefs: Preferences): Promise<RawAd[]> {
   const key = process.env.RAPIDAPI_KEY;
   if (!key) return [];
 
@@ -56,8 +64,8 @@ export async function searchJSearch(q: JSearchQuery, prefs: Preferences, firstRu
     page: "1",
     num_pages: "1",
     country: "us",
-    // A week, so jobs posted while the other titles had their turn aren't missed.
-    date_posted: firstRun ? "month" : "week",
+    // The past day; the 24-hour cutoff is applied again after fetching.
+    date_posted: "today",
   });
   if (q.remote) params.set("work_from_home", "true");
   if (!q.remote && prefs.radiusMiles) params.set("radius", String(Math.round(prefs.radiusMiles * 1.609)));
@@ -78,15 +86,17 @@ export async function searchJSearch(q: JSearchQuery, prefs: Preferences, firstRu
     if (!j.job_id || !j.job_title || !j.job_description) return [];
     const location = j.job_location || [j.job_city, j.job_state].filter(Boolean).join(", ") || null;
     const months = j.job_required_experience?.required_experience_in_months;
+    const apply = applyLink(j);
+    if (!apply) return [];
     return [
       {
         source: "JSEARCH",
         externalId: j.job_id,
-        title: j.job_title.trim(),
+        title: decodeEntities(j.job_title).trim(),
         company: j.employer_name?.trim() || null,
         location,
         isRemote: Boolean(j.job_is_remote) || q.remote,
-        url: j.job_apply_link || j.job_google_link || null,
+        url: apply.url,
         description: j.job_description.slice(0, MAX_DESCRIPTION_CHARS),
         postedAt: j.job_posted_at_datetime_utc ? new Date(j.job_posted_at_datetime_utc) : null,
         salary: salaryText(j),
@@ -94,10 +104,22 @@ export async function searchJSearch(q: JSearchQuery, prefs: Preferences, firstRu
         yearsRequired: months ? Math.round(months / 12) : null,
         nearby: !q.remote,
         area: q.area,
-        publisher: j.job_publisher?.trim() || null,
+        publisher: apply.publisher,
       },
     ];
   });
+}
+
+/** Where to apply: the company's own site when JSearch knows it, else a listing that's free to apply through; null if there's none. */
+function applyLink(j: JSearchJob): { url: string | null; publisher: string | null } | null {
+  const options = [
+    ...(j.apply_options ?? []).map((o) => ({ url: o.apply_link, publisher: o.publisher?.trim(), direct: Boolean(o.is_direct) })),
+    { url: j.job_apply_link, publisher: j.job_publisher?.trim(), direct: Boolean(j.job_apply_is_direct) },
+  ].filter((o) => o.url);
+  const free = options.filter((o) => !PAYWALLED.test(o.publisher ?? ""));
+  if (options.length && !free.length) return null;
+  const best = free.find((o) => o.direct) ?? free[0];
+  return { url: best?.url || j.job_google_link || null, publisher: best?.publisher || null };
 }
 
 function salaryText(j: JSearchJob) {

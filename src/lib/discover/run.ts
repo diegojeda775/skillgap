@@ -3,13 +3,16 @@ import type { FoundJob } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
 import { createJobRecord } from "@/lib/jobs/create";
 import { resumeForAnalysis } from "@/lib/resume/skills";
-import { dropReason, jobKey, matchArea, parseYearsRequired } from "./filter";
+import { MAX_AGE_HOURS, dropReason, jobKey, matchArea, parseYearsRequired } from "./filter";
 import { scoreAds } from "./score";
 import { ApifyStop, apifyEnabled, apifyMaxResults, diceModes, searchDice, searchWellfound } from "./sources/apify";
 import { boardFromUrl, boardJobs, isBoardSource } from "./sources/boards";
 import { searchGreenhouse } from "./sources/greenhouse";
-import { BLOCKED_GREENHOUSE_BOARDS, GREENHOUSE_BOARDS } from "./sources/greenhouse-boards";
+import { ASHBY_BOARDS, BLOCKED_GREENHOUSE_BOARDS, GREENHOUSE_BOARDS, LEVER_BOARDS } from "./sources/greenhouse-boards";
 import { jsearchQueries, searchJSearch } from "./sources/jsearch";
+import { searchGovJobs, searchWorkday } from "./sources/local";
+import { metroFor } from "./sources/metros";
+import { searchRemoteBoards } from "./sources/remote-boards";
 import { type Preferences, type RawAd, toPreferences } from "./types";
 
 /** Ads scored per run; the rest are picked up by the next run. */
@@ -72,10 +75,9 @@ export async function runSearch(runId: string) {
     const seenUrls = new Set(seenJobs.map((j) => j.url).filter(Boolean));
 
     // --- Fetch ---
-    // Earlier searches that found something: picks whose turn it is, and whether this is the first.
+    // Every source looks for jobs posted in the past 24 hours (MAX_AGE_HOURS in filter.ts).
+    // JSearch and Dice are paid per search, so they take one title per area per run, in turn.
     const turn = await db.searchRun.count({ where: { userId, id: { not: runId }, status: "COMPLETE", fetched: { gt: 0 } } });
-    // Until every title has had a turn, look back a month: that title hasn't been searched yet.
-    const firstRun = turn < Math.max(...prefs.areas.map((a) => a.titles.length));
     const picks = prefs.areas.map((a) => ({ area: a.name, title: a.titles[turn % a.titles.length] }));
 
     const searchJSearchAll = async () => {
@@ -91,7 +93,7 @@ export async function runSearch(runId: string) {
       for (const q of allowed) {
         apiCalls++;
         try {
-          found.push(...(await searchJSearch(q, prefs, firstRun)));
+          found.push(...(await searchJSearch(q, prefs)));
         } catch (error) {
           warnings.push(message(error));
           if (/rejected|limit/i.test(message(error))) break;
@@ -141,7 +143,7 @@ export async function runSearch(runId: string) {
       const perRun = Math.max(4, Math.ceil(apifyMaxResults() / (picks.length * modes.length)));
       // One at a time: the free plan has little memory for parallel runs.
       for (const p of picks) {
-        for (const mode of modes) found.push(...(await apify("Dice", () => searchDice(p.title, p.area, mode, prefs, firstRun, perRun))));
+        for (const mode of modes) found.push(...(await apify("Dice", () => searchDice(p.title, p.area, mode, prefs, perRun))));
       }
       return found;
     };
@@ -150,14 +152,47 @@ export async function runSearch(runId: string) {
       !seenIds.has(`${ad.source}:${ad.externalId}`) && !seenKeys.has(jobKey(ad.title, ad.company)) && !dropReason(ad, prefs);
     const searchWellfoundAll = () => apify("Wellfound", () => searchWellfound(picks, prefs, worthFetching));
 
-    const [jsearchAds, watchedAds, greenhouse, diceAds, wellfoundAds] = await Promise.all([
+    // Built-in Lever and Ashby boards, as Greenhouse's are searched.
+    const watchedBoards = new Set(companies.map((c) => `${c.source}:${c.boardToken}`));
+    const builtInBoards = [
+      ...LEVER_BOARDS.map((boardToken) => ({ source: "LEVER" as const, boardToken })),
+      ...ASHBY_BOARDS.map((boardToken) => ({ source: "ASHBY" as const, boardToken })),
+    ].filter((b) => !watchedBoards.has(`${b.source}:${b.boardToken}`));
+    const searchBuiltInBoards = () =>
+      Promise.all(builtInBoards.map((b) => boardJobs({ ...b, name: titleCase(b.boardToken) }).catch(() => [] as RawAd[]))).then((l) => l.flat());
+
+    // Free remote boards (Himalayas, Jobicy, We Work Remotely…).
+    const allTitles = [...new Set(prefs.areas.flatMap((a) => a.titles))];
+    const searchRemote = async () => {
+      if (!prefs.remote) return [];
+      const { ads, failed } = await searchRemoteBoards(allTitles);
+      if (failed.length) warnings.push(`Couldn't read ${failed.join(", ")} this time.`);
+      return ads;
+    };
+
+    // Employers' own careers sites and government jobs around the user's city, when it's a known metro.
+    const metro = metroFor(prefs.city);
+    const searchLocal = async () => {
+      if (!metro) return [];
+      const [workday, gov] = await Promise.all([
+        searchWorkday(metro.workday, prefs, MAX_AGE_HOURS).catch(() => ({ ads: [] as RawAd[], failed: ["Workday"] })),
+        prefs.onsite ? searchGovJobs(metro.govAgencies, metro.name, prefs).catch(() => [] as RawAd[]) : [],
+      ]);
+      if (workday.failed.length) warnings.push(`Workday turned away the search for ${workday.failed.join(", ")} (too many requests); they'll be tried next time.`);
+      return [...workday.ads, ...gov];
+    };
+
+    const [jsearchAds, watchedAds, greenhouse, builtInAds, remoteAds, localAds, diceAds, wellfoundAds] = await Promise.all([
       searchJSearchAll(),
       searchWatched(),
       searchGreenhouseSite(),
+      searchBuiltInBoards(),
+      searchRemote(),
+      searchLocal(),
       apifyEnabled() ? searchDiceAll() : [],
       apifyEnabled() ? searchWellfoundAll() : [],
     ]);
-    const ads = [...watchedAds, ...greenhouse.ads, ...jsearchAds, ...diceAds, ...wellfoundAds];
+    const ads = [...watchedAds, ...greenhouse.ads, ...builtInAds, ...localAds, ...remoteAds, ...jsearchAds, ...diceAds, ...wellfoundAds];
     const fetched = ads.length;
     await rememberBoards(jsearchAds, greenhouse.ok, greenhouse.failed);
 
@@ -324,6 +359,10 @@ async function rememberBoards(searchAds: RawAd[], ok: string[], failed: string[]
   } catch (error) {
     console.error("Couldn't save learned job boards", error);
   }
+}
+
+function titleCase(token: string) {
+  return token.replace(/[-_.]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 function message(error: unknown) {

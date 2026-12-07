@@ -1,4 +1,5 @@
 import type { JobSource } from "@/generated/prisma/enums";
+import { metroFor } from "./sources/metros";
 import { type Preferences, type RawAd, yearsCeiling } from "./types";
 
 // Words that don't tell roles apart.
@@ -18,8 +19,19 @@ const US = /\b(us|usa|u\.s\.?|united states|america|anywhere)\b/i;
 
 /** Sources that search by title, so their results only need to be related to one. */
 const SEARCHED = new Set<JobSource>(["JSEARCH", "DICE", "WELLFOUND"]);
+/** Sources asked for the past day's jobs only, whose ads may come without a date. */
+const SEARCHED_BY_DATE = new Set<JobSource>(["JSEARCH", "DICE"]);
 
-export type DropReason = "title" | "senior" | "intern" | "years" | "location" | "salary" | "excluded";
+/** Only jobs posted this recently are kept. */
+export const MAX_AGE_HOURS = 24;
+
+export type DropReason = "title" | "senior" | "intern" | "old" | "years" | "location" | "salary" | "excluded";
+
+/** Posted within the last MAX_AGE_HOURS. An ad without a date passes only from a source that searched by date. */
+export function isRecent(ad: Pick<RawAd, "postedAt" | "source">, now = Date.now()) {
+  if (!ad.postedAt) return SEARCHED_BY_DATE.has(ad.source);
+  return ad.postedAt.getTime() >= now - MAX_AGE_HOURS * 60 * 60 * 1000;
+}
 
 /** Which preference area an ad's title belongs to, or null when it matches none. */
 export function matchArea(title: string, prefs: Pick<Preferences, "areas">): string | null {
@@ -69,6 +81,7 @@ export function dropReason(ad: RawAd, prefs: Preferences): DropReason | null {
 
   // Search sources already searched for the area's titles; board jobs must match one.
   if (!matchArea(ad.title, prefs) && !(SEARCHED.has(ad.source) && looselyRelated(ad.title, prefs))) return "title";
+  if (!isRecent(ad)) return "old";
 
   if (prefs.experienceYears < 5 && (SENIOR.test(ad.title) || HIGH_LEVEL.test(ad.title))) return "senior";
   // Internships want current students.
@@ -94,16 +107,22 @@ function locationOk(ad: RawAd, prefs: Preferences) {
   return ad.nearby || cityMatch(where, prefs.city);
 }
 
+/** In the user's city, or anywhere in its metro area when it's a listed one ("Burbank" for Sherman Oaks). */
 function cityMatch(location: string, city: string | null) {
   if (!city) return false;
+  const metro = metroFor(city);
+  if (metro?.places.test(location)) return true;
   const name = city.split(",")[0].trim().toLowerCase();
   return name.length > 1 && location.toLowerCase().includes(name);
 }
 
-/** For search results: shares at least one meaningful word with a wanted title. */
+/**
+ * For search results: shares a word with a wanted title that says what the job is ("support",
+ * "software", "fullstack"). A job noun alone isn't enough: "Maintenance Technician" isn't an IT job.
+ */
 function looselyRelated(title: string, prefs: Pick<Preferences, "areas">) {
   const words = tokens(title);
-  return prefs.areas.some((a) => a.titles.some((t) => tokens(t).some((w) => w.length > 2 && words.includes(w))));
+  return prefs.areas.some((a) => a.titles.some((t) => tokens(t).some((w) => w.length > 1 && !ROLE_WORDS.has(w) && words.includes(w))));
 }
 
 function tokens(text: string) {
@@ -113,7 +132,8 @@ function tokens(text: string) {
     .replace(/\bfull[\s-]?stack\b/g, "fullstack")
     .replace(/\bback[\s-]?end\b/g, "backend")
     .replace(/\bfront[\s-]?end\b/g, "frontend")
-    .replace(/\bhelp[\s-]?desk\b/g, "helpdesk")
+    .replace(/\b(help|service)[\s-]?desk\b/g, "helpdesk")
+    .replace(/\binformation technology\b/g, "it")
     .replace(/[^a-z0-9+#]+/g, " ")
     .split(" ")
     .filter((w) => w && !FILLER.has(w));

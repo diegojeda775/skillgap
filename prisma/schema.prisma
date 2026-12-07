@@ -352,6 +352,12 @@ enum JobSource {
   ASHBY
   DICE
   WELLFOUND
+  /// Remote-only job boards (Himalayas, Jobicy, We Work Remotely…); `publisher` names the board.
+  REMOTE_BOARD
+  /// A large employer's Workday careers site.
+  WORKDAY
+  /// City and county government jobs on governmentjobs.com.
+  GOVJOBS
 }
 
 /// A company whose public job board is checked on every search.
