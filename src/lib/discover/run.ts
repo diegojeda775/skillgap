@@ -7,6 +7,7 @@ import { MAX_AGE_HOURS, dropReason, jobKey, matchArea, parseYearsRequired } from
 import { scoreAds } from "./score";
 import { ApifyStop, apifyEnabled, apifyMaxResults, diceModes, searchDice, searchWellfound } from "./sources/apify";
 import { boardFromUrl, boardJobs, isBoardSource } from "./sources/boards";
+import { applyGate, careersLookupEnabled, findOnCareersSite } from "./sources/careers";
 import { searchGreenhouse } from "./sources/greenhouse";
 import { ASHBY_BOARDS, BLOCKED_GREENHOUSE_BOARDS, GREENHOUSE_BOARDS, LEVER_BOARDS } from "./sources/greenhouse-boards";
 import { jsearchQueries, searchJSearch } from "./sources/jsearch";
@@ -207,7 +208,8 @@ export async function runSearch(runId: string) {
       if (dropReason(ad, prefs)) continue;
       fresh.push({ ...ad, area: ad.area ?? matchArea(ad.title, prefs) });
     }
-    const kept = pickForScoring(fresh, prefs);
+    const usable = await preferCareersSites(fresh, prefs, seenUrls, warnings);
+    const kept = pickForScoring(usable, prefs);
 
     // --- Score ---
     const master = await db.resume.findFirst({ where: { userId, isMaster: true } });
@@ -336,6 +338,35 @@ function pickForScoring(ads: RawAd[], prefs: Preferences): RawAd[] {
   }
   // Room left (some sources had few ads): fill it in rank order.
   return [...picked, ...passedOver].slice(0, MAX_SCORED);
+}
+
+/** Career-site lookups per run: each is a web search and a page or two. */
+const MAX_CAREERS_LOOKUPS = 30;
+
+/**
+ * Jobs whose link needs a sign-up or a paid account to apply (JobLeads, Dice, LinkedIn…) get the
+ * same job's link on the company's own careers site when it can be found. Paid-only jobs that
+ * aren't found are dropped; sign-up ones keep their link. Best matches and newest are looked up first.
+ */
+async function preferCareersSites(ads: RawAd[], prefs: Preferences, seenUrls: Set<string | null>, warnings: string[]): Promise<RawAd[]> {
+  const gated = ads
+    .filter((ad) => applyGate(ad.url))
+    .sort((a, b) => {
+      const exact = Number(matchArea(b.title, prefs) !== null) - Number(matchArea(a.title, prefs) !== null);
+      return exact || (b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0);
+    });
+  if (gated.length && !careersLookupEnabled()) warnings.push("SEARXNG_URL isn't set, so jobs on sign-up and paid sites weren't looked up on company sites.");
+  const found = new Map<RawAd, RawAd | null>();
+  if (careersLookupEnabled()) {
+    for (const ad of gated.slice(0, MAX_CAREERS_LOOKUPS)) found.set(ad, await findOnCareersSite(ad).catch(() => null));
+  }
+  return ads.flatMap((ad) => {
+    const gate = applyGate(ad.url);
+    if (!gate) return [ad];
+    const direct = found.get(ad);
+    if (direct) return seenUrls.has(direct.url) ? [] : [direct];
+    return gate === "paid" ? [] : [ad];
+  });
 }
 
 /**

@@ -13,6 +13,7 @@ import { ASHBY_BOARDS, GREENHOUSE_BOARDS, LEVER_BOARDS } from "@/lib/discover/so
 import { metroFor } from "@/lib/discover/sources/metros";
 import { yearsCeiling } from "@/lib/discover/types";
 import { preferencesFormValues } from "@/lib/discover/values";
+import { KEEP_JOBS_DAYS } from "@/lib/discover/schedule";
 import { addToTracker, removeCompany, setFoundStatus } from "./actions";
 
 const VIEWS: { id: FoundJobStatus; label: string }[] = [
@@ -102,7 +103,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
                 {values.minSalary ? ` · $${Math.round(values.minSalary / 1000)}k+` : ""}
               </p>
               <p className="text-xs text-neutral-500">
-                Auto-adds fits of {values.autoAddScore}+ · {values.autoSearch ? "searches twice a day" : "auto search off"} · jobs posted in the past 24 hours
+                Auto-adds fits of {values.autoAddScore}+ · {values.autoSearch ? "searches twice a day" : "auto search off"} · jobs posted in the past 24 hours · results and unapplied saved jobs are deleted after {KEEP_JOBS_DAYS} days
                 {hasKey && ` · ${Math.max(0, jsearchMonthlyLimit() - used)} JSearch searches left this month`}
               </p>
               <p className="text-xs text-neutral-500">Searching {sites.join(" · ")}</p>

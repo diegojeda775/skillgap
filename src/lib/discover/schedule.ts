@@ -5,6 +5,8 @@ const CHECK_EVERY_MS = 60 * 60 * 1000;
 const RUN_EVERY_MS = 12 * 60 * 60 * 1000;
 // Half a check of slack, so a run that finished just under 12 hours ago isn't pushed to the next hourly check.
 const DUE_AFTER_MS = RUN_EVERY_MS - CHECK_EVERY_MS / 2;
+/** Found jobs, and tracker jobs still at Found or Saved, are deleted this long after they were added. */
+export const KEEP_JOBS_DAYS = 14;
 
 declare global {
   var jobSearchTimer: ReturnType<typeof setInterval> | undefined;
@@ -13,9 +15,31 @@ declare global {
 /** Checks hourly for users whose twice-daily search is due. Started once per server process. */
 export function startJobSearchSchedule() {
   if (process.env.DISCOVER_SCHEDULE === "off" || globalThis.jobSearchTimer) return;
-  globalThis.jobSearchTimer = setInterval(() => void runDueSearches(), CHECK_EVERY_MS);
+  const check = async () => {
+    await deleteOldJobs();
+    await runDueSearches();
+  };
+  globalThis.jobSearchTimer = setInterval(() => void check(), CHECK_EVERY_MS);
   // First check shortly after start, not during boot.
-  setTimeout(() => void runDueSearches(), 60_000);
+  setTimeout(() => void check(), 60_000);
+}
+
+/**
+ * Deletes search results (new, added and dismissed) and tracker jobs still at Found or Saved
+ * that were added more than KEEP_JOBS_DAYS ago. Jobs moved on to Outreach, Applied or later stay.
+ * Searches only keep ads from the past day, so deleted results don't come back.
+ */
+export async function deleteOldJobs() {
+  const before = new Date(Date.now() - KEEP_JOBS_DAYS * 24 * 60 * 60 * 1000);
+  try {
+    const [found, jobs] = await db.$transaction([
+      db.foundJob.deleteMany({ where: { createdAt: { lt: before } } }),
+      db.job.deleteMany({ where: { createdAt: { lt: before }, stage: { in: ["FOUND", "SAVED"] } } }),
+    ]);
+    if (found.count || jobs.count) console.log(`Deleted ${found.count} found jobs and ${jobs.count} saved jobs older than ${KEEP_JOBS_DAYS} days`);
+  } catch (error) {
+    console.error("Deleting old jobs failed", error);
+  }
 }
 
 export async function runDueSearches() {

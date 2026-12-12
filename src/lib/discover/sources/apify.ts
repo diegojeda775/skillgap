@@ -1,5 +1,6 @@
 import "server-only";
 import type { Preferences, RawAd } from "../types";
+import { applyGate } from "./careers";
 
 const MAX_DESCRIPTION_CHARS = 30_000;
 /** Apify's synchronous endpoint waits at most 300 s; leave room for the response. */
@@ -78,7 +79,9 @@ export async function searchDice(title: string, area: string, mode: DiceMode, pr
   );
   return items.flatMap((j): RawAd[] => {
     const jobTitle = str(j.title);
-    const url = str(j.jobUrl) ?? str(j.applyUrl);
+    // The employer's own application page when Dice links to one; applying on Dice needs an account.
+    const external = str(j.applyUrl);
+    const url = (external && !applyGate(external) ? external : null) ?? str(j.jobUrl) ?? external;
     const description = str(j.description);
     if (!jobTitle || !url || !description) return [];
     const location = str(j.location);

@@ -4,6 +4,10 @@ services:
     ports:
       - "3002:3000"
     env_file: .env.server
+    environment:
+      # Web search for finding jobs on companies' own careers sites (see src/lib/discover/sources/careers.ts).
+      SEARXNG_URL: http://searxng:8080
+    networks: [default, searxng]
     depends_on:
       postgres:
         condition: service_healthy
@@ -36,3 +40,9 @@ services:
 
 volumes:
   pgdata:
+
+networks:
+  # The SearXNG instance in ~/lab/searxng.
+  searxng:
+    external: true
+    name: searxng_default

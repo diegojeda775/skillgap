@@ -1,14 +1,10 @@
 import "server-only";
 import { decodeEntities } from "@/lib/ingest/html";
 import type { Preferences, RawAd } from "../types";
+import { applyGate } from "./careers";
 
 const HOST = "jsearch.p.rapidapi.com";
 const MAX_DESCRIPTION_CHARS = 30_000;
-/**
- * Job sites that charge a subscription to apply. Their listings are rewritten copies whose original
- * usually can't be found on the company's own careers site, so a job listed only there is skipped.
- */
-const PAYWALLED = /^jobleads\b/i;
 
 export interface JSearchQuery {
   area: string;
@@ -87,7 +83,6 @@ export async function searchJSearch(q: JSearchQuery, prefs: Preferences): Promis
     const location = j.job_location || [j.job_city, j.job_state].filter(Boolean).join(", ") || null;
     const months = j.job_required_experience?.required_experience_in_months;
     const apply = applyLink(j);
-    if (!apply) return [];
     return [
       {
         source: "JSEARCH",
@@ -110,15 +105,21 @@ export async function searchJSearch(q: JSearchQuery, prefs: Preferences): Promis
   });
 }
 
-/** Where to apply: the company's own site when JSearch knows it, else a listing that's free to apply through; null if there's none. */
-function applyLink(j: JSearchJob): { url: string | null; publisher: string | null } | null {
+/**
+ * Where to apply: the company's own site when JSearch knows it, else a listing that's free to apply
+ * through, else one that needs a sign-up, and a paid one last. Those last two are looked up on the
+ * company's careers site after filtering (see careers.ts).
+ */
+function applyLink(j: JSearchJob): { url: string | null; publisher: string | null } {
   const options = [
     ...(j.apply_options ?? []).map((o) => ({ url: o.apply_link, publisher: o.publisher?.trim(), direct: Boolean(o.is_direct) })),
     { url: j.job_apply_link, publisher: j.job_publisher?.trim(), direct: Boolean(j.job_apply_is_direct) },
   ].filter((o) => o.url);
-  const free = options.filter((o) => !PAYWALLED.test(o.publisher ?? ""));
-  if (options.length && !free.length) return null;
-  const best = free.find((o) => o.direct) ?? free[0];
+  const rank = (o: (typeof options)[number]) => {
+    const gate = applyGate(o.url ?? null);
+    return gate === "paid" ? 3 : gate === "signup" ? 2 : o.direct ? 0 : 1;
+  };
+  const best = [...options].sort((a, b) => rank(a) - rank(b))[0];
   return { url: best?.url || j.job_google_link || null, publisher: best?.publisher || null };
 }
 
