@@ -172,11 +172,10 @@ async function workdayJob(wd: WorkdaySite, title: string, want: string[]): Promi
 }
 
 async function workdaySearch(wd: WorkdaySite, title: string, want: string[]): Promise<FoundJob | null> {
-  const res = await fetch(`${wd.api}/jobs`, {
+  const res = await workdayFetch(`${wd.api}/jobs`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ limit: 20, offset: 0, searchText: title, appliedFacets: {} }),
-    signal: AbortSignal.timeout(20_000),
   });
   if (!res.ok) return null;
   const postings = ((await res.json()) as { jobPostings?: { title?: string; externalPath?: string }[] }).jobPostings ?? [];
@@ -185,7 +184,7 @@ async function workdaySearch(wd: WorkdaySite, title: string, want: string[]): Pr
 }
 
 async function workdayPosting(wd: WorkdaySite, path: string): Promise<FoundJob | null> {
-  const res = await fetch(wd.api + path, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+  const res = await workdayFetch(wd.api + path, { headers: { Accept: "application/json" } });
   if (!res.ok) return null;
   const d = ((await res.json()) as { jobPostingInfo?: { title?: string; jobDescription?: string; externalUrl?: string; location?: string } }).jobPostingInfo;
   if (!d?.title) return null;
@@ -196,6 +195,16 @@ async function workdayPosting(wd: WorkdaySite, path: string): Promise<FoundJob |
   };
 }
 
+/** Workday's sites answer 429 to quick repeats (the city search uses them too): wait and try again, twice. */
+async function workdayFetch(url: string, init: RequestInit) {
+  for (const wait of [5_000, 15_000]) {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
+    if (res.status !== 429) return res;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+  return fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
+}
+
 /** On the company's own domain ("careers.nttdata.com") or a hiring system's ("boards.greenhouse.io"). */
 function isEmployerSite(url: string, companyWords: string[]) {
   const host = hostOf(url);
@@ -203,7 +212,9 @@ function isEmployerSite(url: string, companyWords: string[]) {
   if (ATS_HOSTS.some((h) => isHost(host, h))) return true;
   const joined = companyWords.join("");
   const flat = host.replace(/[^a-z0-9]/g, "");
-  return flat.includes(joined) || (companyWords[0].length >= 5 && host.split(".").some((part) => part.includes(companyWords[0])));
+  // The name's first words run together ("Bio-Rad Laboratories" → careers.bio-rad.com), when long enough to be telling.
+  const prefixes = companyWords.map((_, i) => companyWords.slice(0, i + 1).join("")).filter((p) => p.length >= 5);
+  return flat.includes(joined) || prefixes.some((p) => flat.includes(p)) || (companyWords[0].length >= 5 && host.split(".").some((part) => part.includes(companyWords[0])));
 }
 
 /** "IT Support Technician I — First-Line Help Desk" → "IT Support Technician I": JobLeads and others pad titles. */
