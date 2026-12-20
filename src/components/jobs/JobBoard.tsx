@@ -215,6 +215,9 @@ export function JobBoard({ jobs, hasMaster, stats }: Props) {
         </p>
       )}
 
+      {/* Small screens: one stage at a time, picked from tabs. Stages are changed on the job's page. */}
+      <StageTabs columns={columns} onAdd={setAddToStage} />
+
       <DndContext
         id={dndId}
         sensors={sensors}
@@ -229,7 +232,7 @@ export function JobBoard({ jobs, hasMaster, stats }: Props) {
         }}
       >
         {/* On large screens the board breaks out of the page width so all columns fit. */}
-        <div className="-mx-4 flex snap-x scroll-px-4 gap-4 overflow-x-auto px-4 pb-4 lg:mx-[calc(50%-50vw)] lg:scroll-px-8 lg:px-8">
+        <div className="-mx-4 hidden snap-x scroll-px-4 gap-4 overflow-x-auto px-4 pb-4 md:flex lg:mx-[calc(50%-50vw)] lg:scroll-px-8 lg:px-8">
           {STAGES.map((stage) => (
             <Column key={stage.id} stage={stage} jobs={columns[stage.id]} onAdd={() => setAddToStage(stage.id)} />
           ))}
@@ -264,6 +267,68 @@ export function JobBoard({ jobs, hasMaster, stats }: Props) {
           Skip for now
         </button>
       </Dialog>
+    </div>
+  );
+}
+
+function StageTabs({ columns, onAdd }: { columns: Columns; onAdd: (stage: JobStage) => void }) {
+  const [selected, setSelected] = useState<JobStage>(() => STAGES.find((s) => columns[s.id].length)?.id ?? "SAVED");
+  const stage = STAGES.find((s) => s.id === selected)!;
+  const jobs = columns[selected];
+  const panelId = useId();
+
+  return (
+    <div className="md:hidden">
+      <div role="tablist" aria-label="Stages" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-2">
+        {STAGES.map((s) => {
+          const current = s.id === selected;
+          return (
+            <button
+              key={s.id}
+              role="tab"
+              aria-selected={current}
+              aria-controls={panelId}
+              onClick={() => setSelected(s.id)}
+              className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium transition ${
+                current
+                  ? "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900"
+                  : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200 dark:bg-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-700"
+              }`}
+            >
+              <span className={`size-2 rounded-full ${s.dot}`} aria-hidden />
+              {s.label}
+              <span className={`tabular-nums text-xs ${current ? "opacity-70" : "text-neutral-500"}`}>{columns[s.id].length}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <section id={panelId} role="tabpanel" aria-label={stage.label} className="mt-2">
+        <div className="mb-2 flex items-center gap-2 px-1">
+          <p className="text-xs text-neutral-500">{stage.hint}</p>
+          <button
+            onClick={() => onAdd(stage.id)}
+            className="ml-auto flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-200/70 dark:text-neutral-400 dark:hover:bg-neutral-800"
+          >
+            <Plus className="size-3.5" aria-hidden /> Add
+          </button>
+        </div>
+        <div className="flex flex-col gap-2">
+          {jobs.map((job) => (
+            <JobCard key={job.id} job={job} still />
+          ))}
+          {jobs.length === 0 &&
+            (stage.id === "FOUND" ? (
+              <Link href="/find" className="rounded-xl bg-neutral-100/80 px-4 py-8 text-center text-xs text-neutral-500 hover:underline dark:bg-neutral-900/60">
+                Set up a job search to fill this list
+              </Link>
+            ) : (
+              <p className="rounded-xl bg-neutral-100/80 px-4 py-8 text-center text-xs text-neutral-400 dark:bg-neutral-900/60">
+                No jobs here yet
+              </p>
+            ))}
+        </div>
+      </section>
     </div>
   );
 }

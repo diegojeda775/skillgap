@@ -24,13 +24,16 @@ export function SortableJobCard({ job }: { job: JobCardData }) {
   );
 }
 
-export function JobCard({ job, overlay }: { job: JobCardData; overlay?: boolean }) {
+/** `still`: a card that can't be dragged, as in the small-screen tabs. */
+export function JobCard({ job, overlay, still }: { job: JobCardData; overlay?: boolean; still?: boolean }) {
   const due = job.nextActionAt && job.stage !== "CLOSED" ? dueState(job.nextActionAt) : null;
   const days = daysSince(job.stageChangedAt);
 
   return (
     <article
-      className={`group relative cursor-grab touch-manipulation select-none rounded-lg border bg-white p-3 shadow-sm transition-shadow active:cursor-grabbing dark:bg-neutral-900 ${
+      className={`group relative rounded-lg border bg-white p-3 shadow-sm transition-shadow dark:bg-neutral-900 ${
+        still ? "" : "cursor-grab touch-manipulation select-none active:cursor-grabbing"
+      } ${
         overlay
           ? "rotate-2 border-neutral-300 shadow-xl dark:border-neutral-600"
           : "border-neutral-200 hover:border-neutral-300 hover:shadow-md dark:border-neutral-800 dark:hover:border-neutral-700"
