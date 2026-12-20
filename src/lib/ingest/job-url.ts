@@ -35,7 +35,7 @@ export async function fetchJobAd(rawUrl: string): Promise<JobAd> {
     throw new JobFetchError(`${host} requires a login, so its job ads can't be fetched. ${PASTE_HINT}`);
   }
 
-  const ad = (await fromGreenhouse(url)) ?? (await fromLever(url)) ?? (await fromAshby(url)) ?? (await fromHtmlPage(url));
+  const ad = (await fromGreenhouse(url)) ?? (await fromLever(url)) ?? (await fromAshby(url)) ?? (await fromWorkable(url)) ?? (await fromComeet(url)) ?? (await fromHtmlPage(url));
   if (ad.text.length < 400) {
     throw new JobFetchError(`Couldn't find the job description on that page (it may need JavaScript or a login). ${PASTE_HINT}`);
   }
@@ -85,6 +85,39 @@ async function fromAshby(url: URL): Promise<JobAd | null> {
   const job = board.jobs?.find((j) => j.id === match[2]);
   if (!job) throw new JobFetchError(`That Ashby job is no longer listed. ${PASTE_HINT}`);
   return { text: [job.title, job.location, job.descriptionPlain].filter(Boolean).join("\n\n"), title: job.title ?? null, company: match[1] };
+}
+
+async function fromWorkable(url: URL): Promise<JobAd | null> {
+  // Workable pages build the ad with JavaScript; its public API has the text.
+  if (url.hostname !== "apply.workable.com") return null;
+  const match = url.pathname.match(/^\/([^/]+)\/j\/([0-9A-Z]+)/i);
+  if (!match) return null;
+
+  const data = await fetchJson<{
+    title?: string;
+    description?: string;
+    requirements?: string;
+    benefits?: string;
+    workplace?: string;
+    location?: { city?: string; region?: string; country?: string };
+  }>(`https://apply.workable.com/api/v2/accounts/${match[1]}/jobs/${match[2]}`);
+  const where = [data.location?.city, data.location?.region, data.location?.country].filter(Boolean).join(", ");
+  const meta = [where, data.workplace].filter(Boolean).join(" · ");
+  const parts = [data.title, meta, ...[data.description, data.requirements, data.benefits].map((h) => (h ? htmlToText(decodeEntities(h)) : ""))];
+  return { text: parts.filter(Boolean).join("\n\n"), title: data.title ?? null, company: match[1] };
+}
+
+async function fromComeet(url: URL): Promise<JobAd | null> {
+  // Comeet pages build the ad with JavaScript from a POSITION_DATA object in the page.
+  if (!/(^|\.)comeet\.(com|co)$/.test(url.hostname) || !url.pathname.startsWith("/jobs/")) return null;
+  const html = await fetchText(url.toString(), "text/html", MAX_PAGE_BYTES);
+  const json = html.match(/POSITION_DATA\s*=\s*(\{[\s\S]*?\});\s*\n/)?.[1];
+  const data = json
+    ? (safeParse(json) as { name?: string; location?: { name?: string }; custom_fields?: { details?: { name?: string; value?: string }[] } } | null)
+    : null;
+  if (!data?.name) return null;
+  const details = (data.custom_fields?.details ?? []).map((d) => [d.name, htmlToText(decodeEntities(d.value ?? ""))].filter(Boolean).join("\n"));
+  return { text: [data.name, data.location?.name, ...details].filter(Boolean).join("\n\n"), title: data.name, company: null };
 }
 
 async function fromHtmlPage(url: URL): Promise<JobAd> {

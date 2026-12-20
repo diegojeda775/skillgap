@@ -25,6 +25,20 @@ const SEARCHED_BY_DATE = new Set<JobSource>(["JSEARCH", "DICE"]);
 /** Only jobs posted this recently are kept. */
 export const MAX_AGE_HOURS = 24;
 
+/** Sites whose jobs are never kept (spam or scam reposts). Subdomains count too. */
+const BLOCKED_SITES = ["dailyjobs.30n.lovestoblog.com"];
+
+/** The link is on a blocked site. */
+export function isBlockedSite(url: string | null | undefined) {
+  if (!url) return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    return BLOCKED_SITES.some((site) => host === site || host.endsWith(`.${site}`));
+  } catch {
+    return false;
+  }
+}
+
 export type DropReason = "title" | "senior" | "intern" | "old" | "years" | "location" | "salary" | "excluded";
 
 /** Posted within the last MAX_AGE_HOURS. An ad without a date passes only from a source that searched by date. */
@@ -74,6 +88,7 @@ export function parseYearsRequired(text: string): number | null {
 
 /** Returns why the ad should be skipped, or null to keep it. */
 export function dropReason(ad: RawAd, prefs: Preferences): DropReason | null {
+  if (isBlockedSite(ad.url)) return "excluded";
   const haystack = `${ad.title}\n${ad.company ?? ""}\n${ad.description}`.toLowerCase();
   if (prefs.excludeWords.some((w) => w.trim() && new RegExp(`\\b${escape(w.trim().toLowerCase())}\\b`).test(haystack))) {
     return "excluded";

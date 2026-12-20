@@ -2,10 +2,14 @@ import "server-only";
 import { decodeEntities, htmlToText } from "@/lib/ingest/html";
 import { fetchJobAd } from "@/lib/ingest/job-url";
 import type { RawAd } from "../types";
+import { isBlockedSite } from "../filter";
 import { boardFromUrl, boardJobs } from "./boards";
 
 /** Sites that charge to apply. Their jobs are kept only when found on the company's own site. */
 const PAID_HOSTS = ["jobleads.com", "flexjobs.com"];
+
+/** Sites that make you create an account to apply. Like paid sites, their jobs are kept only when found on the company's own site. */
+const ACCOUNT_HOSTS = ["himalayas.app"];
 
 /**
  * Sites that make you sign up before applying, or only pass you on to the employer. Their jobs
@@ -16,7 +20,7 @@ const SIGNUP_HOSTS = [
   "jobgether.com", "jobright.ai", "bebee.com", "talent.com", "jooble.org", "adzuna.com", "snagajob.com",
   "simplyhired.com", "careerbuilder.com", "lensa.com", "recruit.net", "remoterocketship.com", "vaia.com",
   "starbrainview.com", "trabajo.org", "hiringcafe.com", "hiring.cafe", "oneroadmap.io", "dailyremote.com",
-  "entryleveltechnology.com", "clearancejobs.com", "helpwelp.com", "himalayas.app", "builtin.com",
+  "entryleveltechnology.com", "clearancejobs.com", "helpwelp.com", "builtin.com",
   "builtinla.com", "builtinseattle.com", "builtinchicago.com", "builtinaustin.com", "builtinnyc.com",
   "builtinsf.com", "builtinboston.com", "builtincolorado.com", "dedyn.io", "jobilize.com", "tealhq.com",
 ];
@@ -27,17 +31,18 @@ const ATS_HOSTS = [
   "smartrecruiters.com", "jobvite.com", "workable.com", "bamboohr.com", "recruitee.com", "breezy.hr",
   "applytojob.com", "ultipro.com", "ukg.net", "adp.com", "paylocity.com", "dayforcehcm.com", "taleo.net",
   "oraclecloud.com", "successfactors.com", "successfactors.eu", "rippling.com", "pinpointhq.com", "teamtailor.com",
-  "personio.com", "jobs.gem.com", "dover.com", "jazzhr.com", "paycomonline.net", "paycor.com", "avature.net",
+  "personio.com", "jobs.gem.com", "dover.com", "comeet.com", "comeet.co", "jazzhr.com", "paycomonline.net", "paycor.com", "avature.net",
   "eightfold.ai", "phenompeople.com", "governmentjobs.com", "usajobs.gov", "careerplug.com", "hirebridge.com",
 ];
 
-export type Gate = "paid" | "signup" | null;
+export type Gate = "paid" | "account" | "signup" | null;
 
-/** Whether applying through this link needs a paid account, a sign-up, or neither. */
+/** Whether applying through this link needs a paid account, an account on that site, a sign-up, or neither. */
 export function applyGate(url: string | null): Gate {
   const host = hostOf(url);
   if (!host) return null;
   if (PAID_HOSTS.some((h) => isHost(host, h))) return "paid";
+  if (ACCOUNT_HOSTS.some((h) => isHost(host, h))) return "account";
   if (SIGNUP_HOSTS.some((h) => isHost(host, h))) return "signup";
   return null;
 }
@@ -72,7 +77,7 @@ export async function findOnCareersSite(ad: RawAd): Promise<RawAd | null> {
   const want = titleWords(title);
   // Job pages must look like this job already; a company's whole board or Workday site is searched inside.
   const candidates = results
-    .filter((r) => r.url && isEmployerSite(r.url, companyWords) && (isSearchable(r.url) || overlap(want, titleWords(r.title ?? "")) >= 0.6))
+    .filter((r) => r.url && !isBlockedSite(r.url) && isEmployerSite(r.url, companyWords) && (isSearchable(r.url) || overlap(want, titleWords(r.title ?? "")) >= 0.6))
     .slice(0, 4);
   for (const c of candidates) {
     try {

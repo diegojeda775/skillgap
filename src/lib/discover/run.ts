@@ -344,16 +344,18 @@ function pickForScoring(ads: RawAd[], prefs: Preferences): RawAd[] {
 const MAX_CAREERS_LOOKUPS = 30;
 
 /**
- * Jobs whose link needs a sign-up or a paid account to apply (JobLeads, Dice, LinkedIn…) get the
- * same job's link on the company's own careers site when it can be found. Paid-only jobs that
- * aren't found are dropped; sign-up ones keep their link. Best matches and newest are looked up first.
+ * Jobs whose link needs a sign-up, an account or a paid plan to apply (JobLeads, Himalayas, Dice,
+ * LinkedIn…) get the same job's link on the company's own careers site when it can be found. Paid and
+ * account-site jobs that aren't found are dropped, so they're looked up first; sign-up ones keep their
+ * link. Then best matches and newest come first.
  */
 async function preferCareersSites(ads: RawAd[], prefs: Preferences, seenUrls: Set<string | null>, warnings: string[]): Promise<RawAd[]> {
   const gated = ads
     .filter((ad) => applyGate(ad.url))
     .sort((a, b) => {
+      const mustFind = Number(applyGate(b.url) !== "signup") - Number(applyGate(a.url) !== "signup");
       const exact = Number(matchArea(b.title, prefs) !== null) - Number(matchArea(a.title, prefs) !== null);
-      return exact || (b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0);
+      return mustFind || exact || (b.postedAt?.getTime() ?? 0) - (a.postedAt?.getTime() ?? 0);
     });
   if (gated.length && !careersLookupEnabled()) warnings.push("SEARXNG_URL isn't set, so jobs on sign-up and paid sites weren't looked up on company sites.");
   const found = new Map<RawAd, RawAd | null>();
@@ -365,7 +367,7 @@ async function preferCareersSites(ads: RawAd[], prefs: Preferences, seenUrls: Se
     if (!gate) return [ad];
     const direct = found.get(ad);
     if (direct) return seenUrls.has(direct.url) ? [] : [direct];
-    return gate === "paid" ? [] : [ad];
+    return gate === "signup" ? [ad] : [];
   });
 }
 
