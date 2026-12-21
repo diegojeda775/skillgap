@@ -51,28 +51,52 @@ export function careersLookupEnabled() {
   return Boolean(process.env.SEARXNG_URL);
 }
 
+export interface SearchResult {
+  url?: string;
+  title?: string;
+  content?: string;
+}
+
+/**
+ * A web search through the SearXNG instance at SEARXNG_URL. Null when it isn't set, the request fails,
+ * or search is down: no results while SearXNG reports engines refusing (rate limits, CAPTCHAs).
+ */
+export async function webSearch(query: string): Promise<SearchResult[] | null> {
+  const base = process.env.SEARXNG_URL;
+  if (!base) return null;
+  try {
+    const params = new URLSearchParams({ q: query, format: "json" });
+    const res = await fetch(`${base.replace(/\/$/, "")}/search?${params}`, { signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { results?: SearchResult[]; unresponsive_engines?: [string, string][] };
+    const results = data.results ?? [];
+    // Wikipedia and Wikidata don't search the web, and Wikidata refuses automated requests all the time.
+    const webDown = (data.unresponsive_engines ?? []).filter(([engine]) => !/^wiki/.test(engine));
+    if (!results.length && webDown.length) return null;
+    return results;
+  } catch {
+    return null;
+  }
+}
+
+/** Web search was down, so a lookup couldn't be made (not the same as finding nothing). */
+export class SearchUnavailable extends Error {}
+
 /**
  * Finds the ad's job on the company's own careers site: a web search (through the SearXNG
  * instance at SEARXNG_URL) for the company and title, keeping only results on the company's
  * domain or a hiring system it uses, then opening each to check the title and company match.
- * Returns the ad with that link (and the page's description when fuller), or null.
+ * Returns the ad with that link (and the page's description when fuller), or null. Throws
+ * SearchUnavailable when web search is down.
  */
 export async function findOnCareersSite(ad: RawAd): Promise<RawAd | null> {
-  const base = process.env.SEARXNG_URL;
-  if (!base || !ad.company) return null;
+  if (!careersLookupEnabled() || !ad.company) return null;
   const title = coreTitle(ad.title);
   const companyWords = nameWords(ad.company);
   if (!companyWords.length) return null;
 
-  let results: { url?: string; title?: string }[];
-  try {
-    const params = new URLSearchParams({ q: `"${companyName(ad.company)}" ${title} careers`, format: "json" });
-    const res = await fetch(`${base.replace(/\/$/, "")}/search?${params}`, { signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) return null;
-    results = ((await res.json()) as { results?: typeof results }).results ?? [];
-  } catch {
-    return null;
-  }
+  const results = await webSearch(`"${companyName(ad.company)}" ${title} careers`);
+  if (!results) throw new SearchUnavailable();
 
   const want = titleWords(title);
   // Job pages must look like this job already; a company's whole board or Workday site is searched inside.
@@ -228,11 +252,11 @@ export function coreTitle(title: string) {
 }
 
 /** "Penn Mutual Life Insurance Co." → "Penn Mutual Life Insurance". */
-function companyName(company: string) {
+export function companyName(company: string) {
   return company.replace(/,?\s*\b(inc|llc|ltd|corp|corporation|co|plc|lp|llp)\b\.?$/i, "").trim();
 }
 
-function nameWords(company: string) {
+export function nameWords(company: string) {
   return companyName(company)
     .toLowerCase()
     .replace(/&/g, " and ")

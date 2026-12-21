@@ -215,8 +215,46 @@ model Job {
   tailorRuns   TailorRun[]
   coverLetters CoverLetter[]
   foundJobs    FoundJob[]
+  contacts     JobContact[]
+
+  /// The search for people to follow up with, started when the job moves to Applied.
+  contactSearch   ContactSearch?
+  contactSearchAt DateTime?
+  /// The company's LinkedIn page ("https://www.linkedin.com/company/acme"), found by the contact search.
+  companyLinkedIn String?
 
   @@index([userId, stage, position])
+}
+
+enum ContactSearch {
+  SEARCHING
+  DONE
+  /// Web search was down, so only the job ad was checked; the hourly check tries again.
+  UNAVAILABLE
+}
+
+enum ContactKind {
+  EMAIL
+  LINKEDIN
+}
+
+/// Someone to follow up with about an application: an email address or a LinkedIn profile.
+model JobContact {
+  id        String      @id @default(cuid())
+  jobId     String
+  kind      ContactKind
+  /// The email address, or the profile's URL.
+  value     String
+  name      String?
+  /// "Technical Recruiter", or what kind of address it is ("Recruiting email").
+  role      String?
+  /// Where it was found: "Job ad" or "Web search".
+  source    String
+  createdAt DateTime    @default(now())
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, value])
 }
 
 /// Stage history, used for the timeline and conversion stats.

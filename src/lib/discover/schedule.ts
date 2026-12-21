@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { retryUnavailableContactSearches } from "@/lib/jobs/follow-up";
 import { beginSearch, runSearch } from "./run";
 
 const CHECK_EVERY_MS = 60 * 60 * 1000;
@@ -18,6 +19,8 @@ export function startJobSearchSchedule() {
   const check = async () => {
     await deleteOldJobs();
     await runDueSearches();
+    // Follow-up contact searches that ran while web search was down.
+    await retryUnavailableContactSearches().catch((error) => console.error("Retrying contact searches failed", error));
   };
   globalThis.jobSearchTimer = setInterval(() => void check(), CHECK_EVERY_MS);
   // First check shortly after start, not during boot.

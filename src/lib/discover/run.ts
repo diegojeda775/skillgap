@@ -7,7 +7,7 @@ import { MAX_AGE_HOURS, dropReason, jobKey, matchArea, parseYearsRequired } from
 import { scoreAds } from "./score";
 import { ApifyStop, apifyEnabled, apifyMaxResults, diceModes, searchDice, searchWellfound } from "./sources/apify";
 import { boardFromUrl, boardJobs, isBoardSource } from "./sources/boards";
-import { applyGate, careersLookupEnabled, findOnCareersSite } from "./sources/careers";
+import { applyGate, careersLookupEnabled, findOnCareersSite, SearchUnavailable } from "./sources/careers";
 import { searchGreenhouse } from "./sources/greenhouse";
 import { ASHBY_BOARDS, BLOCKED_GREENHOUSE_BOARDS, GREENHOUSE_BOARDS, LEVER_BOARDS } from "./sources/greenhouse-boards";
 import { jsearchQueries, searchJSearch } from "./sources/jsearch";
@@ -359,16 +359,37 @@ async function preferCareersSites(ads: RawAd[], prefs: Preferences, seenUrls: Se
     });
   if (gated.length && !careersLookupEnabled()) warnings.push("SEARXNG_URL isn't set, so jobs on sign-up and paid sites weren't looked up on company sites.");
   const found = new Map<RawAd, RawAd | null>();
+  let searchDown = false;
   if (careersLookupEnabled()) {
-    for (const ad of gated.slice(0, MAX_CAREERS_LOOKUPS)) found.set(ad, await findOnCareersSite(ad).catch(() => null));
+    for (const ad of gated.slice(0, MAX_CAREERS_LOOKUPS)) {
+      try {
+        found.set(ad, await findOnCareersSite(ad));
+      } catch (error) {
+        // Search is down: the rest would fail too.
+        if (error instanceof SearchUnavailable) {
+          searchDown = true;
+          break;
+        }
+        found.set(ad, null);
+      }
+    }
   }
-  return ads.flatMap((ad) => {
+  const kept = ads.flatMap((ad) => {
     const gate = applyGate(ad.url);
     if (!gate) return [ad];
     const direct = found.get(ad);
     if (direct) return seenUrls.has(direct.url) ? [] : [direct];
     return gate === "signup" ? [ad] : [];
   });
+  if (searchDown) {
+    // Not saved, so the next search sees them again while they're under a day old.
+    const unchecked = gated.filter((ad) => !found.has(ad) && applyGate(ad.url) !== "signup").length;
+    warnings.push(
+      `Web search was down (search engines limiting requests), so jobs couldn't be looked up on company sites.` +
+        (unchecked ? ` ${unchecked} from Himalayas and paid sites were left out; the next search tries them again if they're under a day old.` : ""),
+    );
+  }
+  return kept;
 }
 
 /**

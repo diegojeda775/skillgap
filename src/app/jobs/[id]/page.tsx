@@ -1,8 +1,8 @@
-import { AlertTriangle, ArrowLeft, CalendarClock, Check, ExternalLink, FilePen, FileText, FileUp, Loader2, Mail, MapPin, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, AtSign, CalendarClock, Check, ExternalLink, FilePen, FileText, FileUp, Loader2, Mail, MapPin, RefreshCw, Search, Trash2, UserRound, Users } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
-import { completeNextAction, deleteJob } from "@/app/jobs/actions";
+import { completeNextAction, deleteJob, searchContactsAgain } from "@/app/jobs/actions";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { CoverLetterPanel, type PanelLetter } from "@/components/cover-letters/CoverLetterPanel";
@@ -12,7 +12,7 @@ import { DownloadMenu } from "@/components/resumes/DownloadMenu";
 import { KeywordPicker, type PickerItem } from "@/components/tailor/KeywordPicker";
 import { MatchMeter } from "@/components/tailor/MatchMeter";
 import { card, deleteIconButton, primaryButton, secondaryButton } from "@/components/ui";
-import type { AnalysisItem } from "@/generated/prisma/client";
+import type { AnalysisItem, JobContact } from "@/generated/prisma/client";
 import { requireUser } from "@/lib/auth";
 import { unsupportedMentions } from "@/lib/cover-letter/claims";
 import { letterBackground } from "@/lib/cover-letter/run";
@@ -35,6 +35,7 @@ export default async function JobPage({ params, searchParams }: PageProps<"/jobs
   const [job, master] = await Promise.all([
     db.job.findFirst({ where: { id, userId: user.id }, include: {
         events: { orderBy: { createdAt: "desc" } },
+        contacts: { orderBy: [{ kind: "asc" }, { createdAt: "asc" }] },
         resume: { select: { id: true, label: true, fileName: true, mimeType: true, updatedAt: true } },
         coverLetters: {
           orderBy: { createdAt: "desc" },
@@ -199,6 +200,17 @@ export default async function JobPage({ params, searchParams }: PageProps<"/jobs
                 </form>
               </div>
             </section>
+          )}
+
+          {(job.contactSearch || job.contacts.length > 0) && (
+            <FollowUpContacts
+              jobId={job.id}
+              company={job.company}
+              companyPage={job.companyLinkedIn}
+              contacts={job.contacts}
+              searching={job.contactSearch === "SEARCHING"}
+              unavailable={job.contactSearch === "UNAVAILABLE"}
+            />
           )}
 
           <section className={card}>
@@ -466,6 +478,99 @@ function AttachedResume({
         <p className="text-sm text-neutral-500">
           {writing ? "Your tailored resume is being written. It shows up here when it's ready." : "No resume yet. Choose keywords to create one tailored to this job."}
         </p>
+      )}
+    </section>
+  );
+}
+
+/** People to follow up with about the application, found when the job moved to Applied. */
+function FollowUpContacts({
+  jobId,
+  company,
+  companyPage,
+  contacts,
+  searching,
+  unavailable,
+}: {
+  jobId: string;
+  company: string | null;
+  companyPage: string | null;
+  contacts: JobContact[];
+  searching: boolean;
+  unavailable: boolean;
+}) {
+  // The company's page, on its People tab narrowed to recruiters; without the page, LinkedIn's company search.
+  const linkedInSearch = companyPage
+    ? `${companyPage}/people/?keywords=recruiter`
+    : company
+      ? `https://www.linkedin.com/search/results/companies/?${new URLSearchParams({ keywords: company })}`
+      : null;
+  return (
+    <section className={card}>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-medium">
+          <Users className="size-4 text-neutral-500" aria-hidden /> Follow-up contacts
+        </h2>
+        {!searching && (
+          <form action={searchContactsAgain.bind(null, jobId)}>
+            <button className="flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-white">
+              <RefreshCw className="size-3" aria-hidden /> Search again
+            </button>
+          </form>
+        )}
+      </div>
+
+      {searching && (
+        <p className="flex items-center gap-2 text-sm text-neutral-500">
+          <AutoRefresh intervalMs={4000} />
+          <Loader2 className="size-4 animate-spin" aria-hidden /> Looking for recruiters and emails…
+        </p>
+      )}
+
+      {contacts.length > 0 && (
+        <ul className="space-y-3">
+          {contacts.map((c) => (
+            <li key={c.id} className="flex items-start gap-2.5 text-sm">
+              {c.kind === "EMAIL" ? (
+                <AtSign className="mt-0.5 size-4 shrink-0 text-neutral-500" aria-hidden />
+              ) : (
+                <UserRound className="mt-0.5 size-4 shrink-0 text-neutral-500" aria-hidden />
+              )}
+              <div className="min-w-0">
+                <a
+                  href={c.kind === "EMAIL" ? `mailto:${c.value}` : c.value}
+                  target={c.kind === "EMAIL" ? undefined : "_blank"}
+                  rel="noreferrer"
+                  className="block truncate font-medium underline-offset-2 hover:underline"
+                >
+                  {c.kind === "EMAIL" ? c.value : (c.name ?? "LinkedIn profile")}
+                </a>
+                <span className="block text-xs text-neutral-500">{[c.role, `from the ${c.source.toLowerCase()}`].filter(Boolean).join(" · ")}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {unavailable && (
+        <p className={`text-sm text-amber-700 dark:text-amber-400 ${contacts.length ? "mt-3" : ""}`}>
+          Web search was down, so only the job ad was checked. It&apos;s tried again automatically every hour.
+        </p>
+      )}
+
+      {!searching && !unavailable && contacts.length === 0 && (
+        <p className="text-sm text-neutral-500">No recruiter emails or profiles turned up.</p>
+      )}
+
+      {!searching && linkedInSearch && (
+        <a
+          href={linkedInSearch}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-3 flex items-center gap-1.5 text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+        >
+          <Search className="size-3" aria-hidden /> Find {company} recruiters on LinkedIn
+        </a>
       )}
     </section>
   );

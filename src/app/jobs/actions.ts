@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { UserInputError } from "@/lib/errors";
 import { fetchJobAd } from "@/lib/ingest/job-url";
 import { createJobRecord, masterResumeId, MIN_AD_CHARS, POSITION_GAP, topPosition } from "@/lib/jobs/create";
+import { restartContactSearch, startFollowUp } from "@/lib/jobs/follow-up";
 import { isOutcome, isStage } from "@/lib/jobs/stages";
 import { startJobAnalysis } from "@/lib/tailor/job-analysis";
 
@@ -77,7 +78,16 @@ export async function changeStage(jobId: string, formData: FormData) {
 }
 
 async function applyMove(
-  job: { id: string; stage: JobStage; appliedAt: Date | null; outcome: JobOutcome | null },
+  job: {
+    id: string;
+    stage: JobStage;
+    appliedAt: Date | null;
+    outcome: JobOutcome | null;
+    company: string | null;
+    description: string;
+    nextAction: string | null;
+    contactSearch: string | null;
+  },
   stage: JobStage,
   position: number,
 ) {
@@ -95,6 +105,8 @@ async function applyMove(
       }),
     },
   });
+  // A reminder to follow up in a week, and people to follow up with.
+  if (stageChanged && stage === "APPLIED") await startFollowUp(job);
 }
 
 export async function setOutcome(jobId: string, outcome: JobOutcome | null) {
@@ -130,6 +142,15 @@ export async function updateJob(jobId: string, _prev: JobFormState, formData: Fo
   revalidatePath(`/jobs/${jobId}`);
   revalidatePath("/jobs");
   return { error: null, ok: true };
+}
+
+/** "Search again" for people to follow up with. */
+export async function searchContactsAgain(jobId: string) {
+  const user = await requireUser();
+  const job = await db.job.findFirst({ where: { id: jobId, userId: user.id }, select: { id: true, contactSearch: true } });
+  if (!job || job.contactSearch === "SEARCHING") return;
+  await restartContactSearch(job.id);
+  revalidatePath(`/jobs/${jobId}`);
 }
 
 export async function completeNextAction(jobId: string) {
