@@ -9,6 +9,7 @@ import { docxToPdf, pdfPageCount } from "@/lib/resume/pdf";
 import { parseSkillsFromText } from "@/lib/resume/skills";
 import { headlineTitle } from "./headline";
 import { keywordItems, keywordMatch, weightedPercent } from "./keywords";
+import { startAutoApply } from "@/lib/apply/run";
 import { sanitizeEdits, WRITER_SYSTEM, type WriterOutput, writerPrompt, writerSchema } from "./writer";
 
 const MAX_ROUNDS = 4;
@@ -150,6 +151,8 @@ export async function runTailor(runId: string) {
         },
       }),
     ]);
+    // Applying automatically, when that's on: the application goes out with this resume.
+    await startAutoApply(job.id).catch((error) => console.error(`Couldn't start applying to job ${job.id}`, error));
   } catch (error) {
     console.error(`Tailor run ${runId} failed`, error);
     await db.tailorRun.update({

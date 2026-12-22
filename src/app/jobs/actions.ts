@@ -3,12 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { JobOutcome, JobStage } from "@/generated/prisma/enums";
+import { startAutoApply } from "@/lib/apply/run";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { UserInputError } from "@/lib/errors";
 import { fetchJobAd } from "@/lib/ingest/job-url";
 import { createJobRecord, masterResumeId, MIN_AD_CHARS, POSITION_GAP, topPosition } from "@/lib/jobs/create";
-import { restartContactSearch, startFollowUp } from "@/lib/jobs/follow-up";
+import { restartContactSearch } from "@/lib/jobs/follow-up";
+import { applyMove } from "@/lib/jobs/move";
 import { isOutcome, isStage } from "@/lib/jobs/stages";
 import { startJobAnalysis } from "@/lib/tailor/job-analysis";
 
@@ -75,38 +77,6 @@ export async function changeStage(jobId: string, formData: FormData) {
   await applyMove(job, stage, (await topPosition(user.id, stage)) - POSITION_GAP);
   revalidatePath(`/jobs/${jobId}`);
   revalidatePath("/jobs");
-}
-
-async function applyMove(
-  job: {
-    id: string;
-    stage: JobStage;
-    appliedAt: Date | null;
-    outcome: JobOutcome | null;
-    company: string | null;
-    description: string;
-    nextAction: string | null;
-    contactSearch: string | null;
-  },
-  stage: JobStage,
-  position: number,
-) {
-  const stageChanged = job.stage !== stage;
-  await db.job.update({
-    where: { id: job.id },
-    data: {
-      stage,
-      position,
-      ...(stageChanged && {
-        stageChangedAt: new Date(),
-        outcome: stage === "CLOSED" ? job.outcome : null,
-        appliedAt: job.appliedAt ?? (stage === "APPLIED" ? new Date() : null),
-        events: { create: { from: job.stage, to: stage } },
-      }),
-    },
-  });
-  // A reminder to follow up in a week, and people to follow up with.
-  if (stageChanged && stage === "APPLIED") await startFollowUp(job);
 }
 
 export async function setOutcome(jobId: string, outcome: JobOutcome | null) {
@@ -192,4 +162,13 @@ export async function analyzeJob(jobId: string): Promise<JobFormState> {
 function text(formData: FormData, key: string): string | null {
   const value = formData.get(key);
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+/** "Apply for me" and "Try again" on the job page: fills in and sends the application now. */
+export async function applyForMe(jobId: string) {
+  const user = await requireUser();
+  const job = await db.job.findFirst({ where: { id: jobId, userId: user.id }, select: { id: true } });
+  if (!job) return;
+  await startAutoApply(job.id, { manual: true });
+  revalidatePath(`/jobs/${jobId}`);
 }

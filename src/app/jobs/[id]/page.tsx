@@ -1,8 +1,8 @@
-import { AlertTriangle, ArrowLeft, AtSign, CalendarClock, Check, ExternalLink, FilePen, FileText, FileUp, Loader2, Mail, MapPin, RefreshCw, Search, Trash2, UserRound, Users } from "lucide-react";
+import { AlertTriangle, ArrowLeft, AtSign, CalendarClock, Check, CircleCheck, ExternalLink, FilePen, FileText, FileUp, Loader2, Mail, MapPin, RefreshCw, Search, Send, Trash2, UserRound, Users } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
-import { completeNextAction, deleteJob, searchContactsAgain } from "@/app/jobs/actions";
+import { applyForMe, completeNextAction, deleteJob, searchContactsAgain } from "@/app/jobs/actions";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { CoverLetterPanel, type PanelLetter } from "@/components/cover-letters/CoverLetterPanel";
@@ -12,7 +12,8 @@ import { DownloadMenu } from "@/components/resumes/DownloadMenu";
 import { KeywordPicker, type PickerItem } from "@/components/tailor/KeywordPicker";
 import { MatchMeter } from "@/components/tailor/MatchMeter";
 import { card, deleteIconButton, primaryButton, secondaryButton } from "@/components/ui";
-import type { AnalysisItem, JobContact } from "@/generated/prisma/client";
+import type { AnalysisItem, Application, JobContact } from "@/generated/prisma/client";
+import { applicationForm } from "@/lib/apply/sites";
 import { requireUser } from "@/lib/auth";
 import { unsupportedMentions } from "@/lib/cover-letter/claims";
 import { letterBackground } from "@/lib/cover-letter/run";
@@ -36,6 +37,7 @@ export default async function JobPage({ params, searchParams }: PageProps<"/jobs
     db.job.findFirst({ where: { id, userId: user.id }, include: {
         events: { orderBy: { createdAt: "desc" } },
         contacts: { orderBy: [{ kind: "asc" }, { createdAt: "asc" }] },
+        application: { omit: { screenshot: true } },
         resume: { select: { id: true, label: true, fileName: true, mimeType: true, updatedAt: true } },
         coverLetters: {
           orderBy: { createdAt: "desc" },
@@ -200,6 +202,10 @@ export default async function JobPage({ params, searchParams }: PageProps<"/jobs
                 </form>
               </div>
             </section>
+          )}
+
+          {(job.application || (job.resumeId && applicationForm(job.url) && ["FOUND", "SAVED", "OUTREACH"].includes(job.stage))) && (
+            <ApplicationCard jobId={job.id} application={job.application} jobUrl={job.url} />
           )}
 
           {(job.contactSearch || job.contacts.length > 0) && (
@@ -478,6 +484,94 @@ function AttachedResume({
         <p className="text-sm text-neutral-500">
           {writing ? "Your tailored resume is being written. It shows up here when it's ready." : "No resume yet. Choose keywords to create one tailored to this job."}
         </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The app sending the application on its own: in progress, sent (with the confirmation), or
+ * stopped and why. Before any attempt, an "Apply for me" button.
+ */
+function ApplicationCard({ jobId, application, jobUrl }: { jobId: string; application: Omit<Application, "screenshot"> | null; jobUrl: string | null }) {
+  const answers = (application?.answers ?? []) as { question: string; answer: string }[];
+  const stopped = application?.status === "NEEDS_YOU" || application?.status === "FAILED";
+  return (
+    <section className={`${card} ${stopped ? "border-amber-200 dark:border-amber-900" : application?.status === "SUBMITTED" ? "border-emerald-200 dark:border-emerald-900" : ""}`}>
+      <h2 className="mb-3 flex items-center gap-2 font-medium">
+        <Send className="size-4 text-neutral-500" aria-hidden /> Application
+      </h2>
+
+      {!application && (
+        <>
+          <p className="mb-3 text-sm text-neutral-600 dark:text-neutral-400">
+            The app can fill in this job&apos;s application with your tailored resume and send it.
+          </p>
+          <form action={applyForMe.bind(null, jobId)}>
+            <button className={`${primaryButton} flex w-full items-center justify-center gap-1.5`}>
+              <Send className="size-3.5" aria-hidden /> Apply for me
+            </button>
+          </form>
+        </>
+      )}
+
+      {application?.status === "APPLYING" && (
+        <p className="flex items-center gap-2 text-sm text-neutral-500">
+          <AutoRefresh intervalMs={5000} />
+          <Loader2 className="size-4 animate-spin" aria-hidden /> Filling in the application{application.site ? ` on ${application.site}` : ""}…
+        </p>
+      )}
+
+      {application?.status === "SUBMITTED" && (
+        <p className="flex items-start gap-2 text-sm text-emerald-700 dark:text-emerald-400">
+          <CircleCheck className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>
+            Sent{application.site ? ` on ${application.site}` : ""}
+            {application.submittedAt ? ` ${application.submittedAt.toLocaleDateString()}` : ""}.{" "}
+            <a href={`/jobs/${jobId}/application`} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+              See the confirmation
+            </a>
+          </span>
+        </p>
+      )}
+
+      {stopped && (
+        <>
+          <p className="text-sm text-amber-700 dark:text-amber-400">{application.message}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {(application.formUrl ?? jobUrl) && (
+              <a href={application.formUrl ?? jobUrl ?? undefined} target="_blank" rel="noreferrer" className={`${secondaryButton} flex items-center gap-1.5`}>
+                <ExternalLink className="size-3.5" aria-hidden /> Apply yourself
+              </a>
+            )}
+            {application.formUrl && (
+              <form action={applyForMe.bind(null, jobId)}>
+                <button className={`${secondaryButton} flex items-center gap-1.5`}>
+                  <RefreshCw className="size-3.5" aria-hidden /> Try again
+                </button>
+              </form>
+            )}
+          </div>
+          {application.formUrl && (
+            <a href={`/jobs/${jobId}/application`} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-neutral-500 underline underline-offset-2">
+              See where it stopped
+            </a>
+          )}
+        </>
+      )}
+
+      {answers.length > 0 && (
+        <details className="mt-3 border-t border-neutral-100 pt-3 dark:border-neutral-800">
+          <summary className="cursor-pointer text-xs font-medium text-neutral-500">What it filled in ({answers.length})</summary>
+          <dl className="mt-2 space-y-2 text-xs">
+            {answers.map((a, i) => (
+              <div key={i}>
+                <dt className="text-neutral-500">{a.question}</dt>
+                <dd className="whitespace-pre-line">{a.answer}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       )}
     </section>
   );

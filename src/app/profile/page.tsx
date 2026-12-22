@@ -1,12 +1,13 @@
-import { ArrowRight, Crown, FilePen, FileText } from "lucide-react";
+import { ArrowRight, Crown, FilePen, FileText, Send } from "lucide-react";
 import Link from "next/link";
+import { saveApplicantAnswers } from "@/app/profile/actions";
 import { setMasterResume } from "@/app/tailor/actions";
 import { DownloadMenu } from "@/components/resumes/DownloadMenu";
 import { ReplaceFileForm } from "@/components/resumes/ResumeForms";
 import { UploadResumeForm } from "@/components/resumes/UploadResumeForm";
 import { PreferencesForm } from "@/components/find/PreferencesForm";
 import { MasterNotesForm } from "@/components/tailor/TailorForms";
-import { card, secondaryButton } from "@/components/ui";
+import { card, input, primaryButton, secondaryButton } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { preferencesFormValues } from "@/lib/discover/values";
@@ -32,6 +33,10 @@ export default async function ProfilePage() {
     },
   });
   const prefs = await preferencesFormValues(user.id);
+  const applicant = await db.jobPreferences.findUnique({
+    where: { userId: user.id },
+    select: { autoApply: true, applicantName: true, workAuthorized: true, needsSponsorship: true, usPerson: true, willingToRelocate: true, noticePeriod: true, minSalary: true },
+  });
   const master = resumes.find((r) => r.isMaster);
   const tailored = resumes.filter((r) => r.sourceResumeId);
   const others = resumes.filter((r) => !r.isMaster && !r.sourceResumeId);
@@ -147,6 +152,41 @@ export default async function ProfilePage() {
         <PreferencesForm initial={prefs.values} />
       </section>
 
+      <section className={card} id="applying">
+        <h2 className="flex items-center gap-2 font-medium">
+          <Send className="size-4 text-neutral-500" aria-hidden /> Applying for you
+        </h2>
+        <p className="mb-4 mt-1 text-sm text-neutral-600 dark:text-neutral-400">
+          When a tailored resume is made for a job on Greenhouse, Lever, Ashby or Workable, the app fills in the application
+          and sends it, then moves the job to Applied. It stops and tells you on the job page when a form asks something
+          these answers and your resume don&apos;t cover, or shows a CAPTCHA puzzle. Your email, phone and links come from your
+          master resume; the salary asked for is about 15% above the bottom of the ad&apos;s range, and never under your
+          minimum{applicant?.minSalary ? ` ($${applicant.minSalary.toLocaleString("en-US")})` : ""}. Voluntary demographic
+          questions are declined.
+        </p>
+        <form action={saveApplicantAnswers} className="space-y-4">
+          <label className="flex items-center gap-2 text-sm font-medium">
+            <input type="checkbox" name="autoApply" defaultChecked={applicant?.autoApply ?? false} className="size-4" />
+            Send applications automatically
+          </label>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block text-sm">
+              <span className="mb-1 block text-neutral-600 dark:text-neutral-400">Name on applications</span>
+              <input name="applicantName" defaultValue={applicant?.applicantName ?? ""} className={input} />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-neutral-600 dark:text-neutral-400">Notice period / start</span>
+              <input name="noticePeriod" defaultValue={applicant?.noticePeriod ?? ""} placeholder="Two weeks' notice" className={input} />
+            </label>
+            <YesNo name="workAuthorized" label="Authorized to work in the US" value={applicant?.workAuthorized ?? null} />
+            <YesNo name="needsSponsorship" label="Need visa sponsorship, now or later" value={applicant?.needsSponsorship ?? null} />
+            <YesNo name="usPerson" label="U.S. person for export rules (citizen or permanent resident)" value={applicant?.usPerson ?? null} />
+            <YesNo name="willingToRelocate" label="Willing to relocate" value={applicant?.willingToRelocate ?? null} />
+          </div>
+          <button className={primaryButton}>Save</button>
+        </form>
+      </section>
+
       {tailored.length > 0 && (
         <section className={card}>
           <h2 className="mb-3 font-medium">Tailored resumes</h2>
@@ -189,5 +229,18 @@ function ResumeList({
         </li>
       ))}
     </ul>
+  );
+}
+
+function YesNo({ name, label, value }: { name: string; label: string; value: boolean | null }) {
+  return (
+    <label className="block text-sm">
+      <span className="mb-1 block text-neutral-600 dark:text-neutral-400">{label}</span>
+      <select name={name} defaultValue={value === null ? "" : value ? "yes" : "no"} className={input}>
+        <option value="">Not set (ask me)</option>
+        <option value="yes">Yes</option>
+        <option value="no">No</option>
+      </select>
+    </label>
   );
 }

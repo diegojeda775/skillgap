@@ -19,6 +19,7 @@ model User {
   jobs         Job[]
   tailorRuns   TailorRun[]
   coverLetters CoverLetter[]
+  applications Application[]
   preferences  JobPreferences?
   companies    WatchedCompany[]
   foundJobs    FoundJob[]
@@ -142,6 +143,8 @@ enum PipelineStep {
   WRITE
   COVER_LETTER
   FIT
+  /// Answering an application form's questions.
+  APPLY
 }
 
 /// One AI call, kept for debugging, cost tracking and provider quality comparison.
@@ -220,6 +223,7 @@ model Job {
   /// The search for people to follow up with, started when the job moves to Applied.
   contactSearch   ContactSearch?
   contactSearchAt DateTime?
+  application     Application?
   /// The company's LinkedIn page ("https://www.linkedin.com/company/acme"), found by the contact search.
   companyLinkedIn String?
 
@@ -376,6 +380,17 @@ model JobPreferences {
   autoAddScore     Int       @default(75)
   /// Run the search once a day on its own.
   autoSearch       Boolean   @default(true)
+  /// Send the application on its own when a tailored resume is made for a job (where the job's site allows).
+  autoApply         Boolean  @default(false)
+  /// Answers for application forms. The email, phone and links come from the master resume.
+  applicantName     String?
+  workAuthorized    Boolean?
+  needsSponsorship  Boolean?
+  /// A "U.S. person" under export rules (ITAR/EAR): a citizen, permanent resident, refugee or asylee.
+  usPerson          Boolean?
+  willingToRelocate Boolean?
+  /// "Two weeks' notice", "Immediately"…
+  noticePeriod      String?
   lastRunAt        DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -491,4 +506,40 @@ model SearchRun {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, startedAt])
+}
+
+// --- Applying automatically ---
+
+enum ApplicationStatus {
+  APPLYING
+  SUBMITTED
+  /// Stopped before sending: a CAPTCHA puzzle, a question only the user can answer, a site that needs a login.
+  NEEDS_YOU
+  FAILED
+}
+
+/// The app's attempt to send a job's application on its own.
+model Application {
+  id          String            @id @default(cuid())
+  userId      String
+  jobId       String            @unique
+  status      ApplicationStatus @default(APPLYING)
+  /// "Greenhouse", "Lever", "Ashby", "Workable".
+  site        String?
+  /// The form it filled in.
+  formUrl     String?
+  /// Why it stopped, or what happened.
+  message     String?
+  /// [{ question, answer }] what it put in the form.
+  answers     Json?
+  /// The confirmation page, or where it stopped (JPEG).
+  screenshot  Bytes?
+  submittedAt DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  job  Job  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
