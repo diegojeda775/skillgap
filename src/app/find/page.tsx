@@ -64,7 +64,7 @@ export default async function FindPage({ searchParams }: PageProps<"/find">) {
     `Lever and Ashby (${LEVER_BOARDS.length + ASHBY_BOARDS.length})`,
     hasApify && "Dice",
     hasApify && "Wellfound",
-    values.remote && "Himalayas, Jobicy, RemoteOK, We Work Remotely, Remote First Jobs, Jobspresso",
+    values.remote && "Jobicy, RemoteOK, We Work Remotely, Remote First Jobs, Jobspresso",
     metro && `${metro.name} employers on Workday (${metro.workday.length})`,
     metro && values.onsite && `${metro.name}-area government jobs`,
   ].filter(Boolean);

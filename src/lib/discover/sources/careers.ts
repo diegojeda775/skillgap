@@ -8,9 +8,6 @@ import { boardFromUrl, boardJobs } from "./boards";
 /** Sites that charge to apply. Their jobs are kept only when found on the company's own site. */
 const PAID_HOSTS = ["jobleads.com", "flexjobs.com"];
 
-/** Sites that make you create an account to apply. Like paid sites, their jobs are kept only when found on the company's own site. */
-const ACCOUNT_HOSTS = ["himalayas.app"];
-
 /**
  * Sites that make you sign up before applying, or only pass you on to the employer. Their jobs
  * are looked up on the company's careers site, and keep the original link when not found.
@@ -35,14 +32,13 @@ const ATS_HOSTS = [
   "eightfold.ai", "phenompeople.com", "governmentjobs.com", "usajobs.gov", "careerplug.com", "hirebridge.com",
 ];
 
-export type Gate = "paid" | "account" | "signup" | null;
+export type Gate = "paid" | "signup" | null;
 
-/** Whether applying through this link needs a paid account, an account on that site, a sign-up, or neither. */
+/** Whether applying through this link needs a paid account, a sign-up, or neither. */
 export function applyGate(url: string | null): Gate {
   const host = hostOf(url);
   if (!host) return null;
   if (PAID_HOSTS.some((h) => isHost(host, h))) return "paid";
-  if (ACCOUNT_HOSTS.some((h) => isHost(host, h))) return "account";
   if (SIGNUP_HOSTS.some((h) => isHost(host, h))) return "signup";
   return null;
 }

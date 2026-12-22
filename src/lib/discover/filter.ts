@@ -25,8 +25,20 @@ const SEARCHED_BY_DATE = new Set<JobSource>(["JSEARCH", "DICE"]);
 /** Only jobs posted this recently are kept. */
 export const MAX_AGE_HOURS = 24;
 
-/** Sites whose jobs are never kept (spam or scam reposts). Subdomains count too. */
-const BLOCKED_SITES = ["dailyjobs.30n.lovestoblog.com"];
+/**
+ * Sites whose jobs are never kept: spam reposts (lovestoblog.com's free-hosted "job" blogs) and
+ * Himalayas, which makes you create an account to apply. Subdomains count too.
+ */
+const BLOCKED_SITES = ["lovestoblog.com", "himalayas.app"];
+
+/** Posters whose jobs are never kept, wherever they're listed: the spam sites above post as these. */
+const BLOCKED_COMPANIES = ["hirelane"];
+
+/** The job is posted by a blocked company ("HireLane", "Hire Lane"). */
+export function isBlockedCompany(company: string | null | undefined) {
+  const name = (company ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  return !!name && BLOCKED_COMPANIES.includes(name);
+}
 
 /** The link is on a blocked site. */
 export function isBlockedSite(url: string | null | undefined) {
@@ -88,7 +100,7 @@ export function parseYearsRequired(text: string): number | null {
 
 /** Returns why the ad should be skipped, or null to keep it. */
 export function dropReason(ad: RawAd, prefs: Preferences): DropReason | null {
-  if (isBlockedSite(ad.url)) return "excluded";
+  if (isBlockedSite(ad.url) || isBlockedCompany(ad.company)) return "excluded";
   const haystack = `${ad.title}\n${ad.company ?? ""}\n${ad.description}`.toLowerCase();
   if (prefs.excludeWords.some((w) => w.trim() && new RegExp(`\\b${escape(w.trim().toLowerCase())}\\b`).test(haystack))) {
     return "excluded";

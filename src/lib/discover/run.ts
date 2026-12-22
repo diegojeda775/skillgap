@@ -162,11 +162,10 @@ export async function runSearch(runId: string) {
     const searchBuiltInBoards = () =>
       Promise.all(builtInBoards.map((b) => boardJobs({ ...b, name: titleCase(b.boardToken) }).catch(() => [] as RawAd[]))).then((l) => l.flat());
 
-    // Free remote boards (Himalayas, Jobicy, We Work Remotely…).
-    const allTitles = [...new Set(prefs.areas.flatMap((a) => a.titles))];
+    // Free remote boards (Jobicy, We Work Remotely…).
     const searchRemote = async () => {
       if (!prefs.remote) return [];
-      const { ads, failed } = await searchRemoteBoards(allTitles);
+      const { ads, failed } = await searchRemoteBoards();
       if (failed.length) warnings.push(`Couldn't read ${failed.join(", ")} this time.`);
       return ads;
     };
@@ -344,10 +343,9 @@ function pickForScoring(ads: RawAd[], prefs: Preferences): RawAd[] {
 const MAX_CAREERS_LOOKUPS = 30;
 
 /**
- * Jobs whose link needs a sign-up, an account or a paid plan to apply (JobLeads, Himalayas, Dice,
- * LinkedIn…) get the same job's link on the company's own careers site when it can be found. Paid and
- * account-site jobs that aren't found are dropped, so they're looked up first; sign-up ones keep their
- * link. Then best matches and newest come first.
+ * Jobs whose link needs a sign-up or a paid plan to apply (JobLeads, Dice, LinkedIn…) get the same
+ * job's link on the company's own careers site when it can be found. Paid-site jobs that aren't found
+ * are dropped, so they're looked up first; sign-up ones keep their link. Then best matches and newest come first.
  */
 async function preferCareersSites(ads: RawAd[], prefs: Preferences, seenUrls: Set<string | null>, warnings: string[]): Promise<RawAd[]> {
   const gated = ads
@@ -386,7 +384,7 @@ async function preferCareersSites(ads: RawAd[], prefs: Preferences, seenUrls: Se
     const unchecked = gated.filter((ad) => !found.has(ad) && applyGate(ad.url) !== "signup").length;
     warnings.push(
       `Web search was down (search engines limiting requests), so jobs couldn't be looked up on company sites.` +
-        (unchecked ? ` ${unchecked} from Himalayas and paid sites were left out; the next search tries them again if they're under a day old.` : ""),
+        (unchecked ? ` ${unchecked} from paid sites were left out; the next search tries them again if they're under a day old.` : ""),
     );
   }
   return kept;

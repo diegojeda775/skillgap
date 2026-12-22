@@ -22,14 +22,13 @@ export interface RemoteBoardsResult {
 }
 
 /**
- * Free remote-job boards: Himalayas, Jobicy, RemoteOK, We Work Remotely, Remote First Jobs and
- * Jobspresso. They need no keys; the title, location and age filters pick from them. `queries`
- * are searched on Himalayas, the one that takes a search; the others list all their new jobs.
+ * Free remote-job boards: Jobicy, RemoteOK, We Work Remotely, Remote First Jobs and Jobspresso.
+ * They need no keys and list all their new jobs; the title, location and age filters pick from
+ * them. (Himalayas is left out: it makes you create an account to apply.)
  */
-export async function searchRemoteBoards(queries: string[]): Promise<RemoteBoardsResult> {
+export async function searchRemoteBoards(): Promise<RemoteBoardsResult> {
   const failed: string[] = [];
   const boards: [string, () => Promise<RawAd[]>][] = [
-    ["Himalayas", () => himalayas(queries)],
     ["Jobicy", jobicy],
     ["RemoteOK", remoteOk],
     ["We Work Remotely", weWorkRemotely],
@@ -45,35 +44,6 @@ export async function searchRemoteBoards(queries: string[]): Promise<RemoteBoard
     ),
   );
   return { ads: lists.flat(), failed };
-}
-
-async function himalayas(queries: string[]) {
-  const ads: RawAd[] = [];
-  for (const [i, q] of queries.entries()) {
-    // Himalayas answers 429 to quick repeats.
-    if (i) await sleep(2_000);
-    const res = await get(`https://himalayas.app/jobs/api/search?${new URLSearchParams({ q, country: "US" })}`);
-    if (res.status === 429) break;
-    if (!res.ok) throw new Error(String(res.status));
-    const data = (await res.json()) as { jobs?: Record<string, unknown>[] };
-    for (const j of data.jobs ?? []) {
-      const locations = Array.isArray(j.locationRestrictions) ? j.locationRestrictions.join(", ") : "";
-      const max = num(j.maxSalary);
-      ads.push(
-        ad("Himalayas", {
-          id: str(j.guid) ?? str(j.applicationLink),
-          title: str(j.title),
-          company: str(j.companyName),
-          location: locations || "Anywhere",
-          url: str(j.applicationLink) ?? str(j.guid),
-          html: str(j.description),
-          posted: j.pubDate,
-          maxYearlySalary: max && j.salaryPeriod === "annual" && (j.currency ?? "USD") === "USD" ? max : null,
-        }),
-      );
-    }
-  }
-  return ads;
 }
 
 async function jobicy() {
@@ -231,8 +201,4 @@ function str(v: unknown): string | null {
 function num(v: unknown): number | null {
   const n = typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN;
   return Number.isFinite(n) && n > 0 ? n : null;
-}
-
-function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
 }
